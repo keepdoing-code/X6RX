@@ -677,7 +677,7 @@ static void on_tx_end() {
     if (wfm_d2)
         firdecim_rrrf_reset(wfm_d2);
     if (nco)
-        nco_crcf_reset(nco);
+        nco_crcf_set_phase(nco, 0.0f);
 }
 
 void rx_demod_init(void) {
@@ -740,7 +740,7 @@ void rx_demod_retune(void) {
     if (wfm_d2)
         firdecim_rrrf_reset(wfm_d2);
     if (nco)
-        nco_crcf_reset(nco);
+        nco_crcf_set_phase(nco, 0.0f);
     fade_left = FADE_N;
 }
 

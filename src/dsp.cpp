@@ -128,15 +128,22 @@ class Panorama {
         return count > 0;
     }
 
-    void push(cfloat *x, size_t n) {
+    void push(cfloat *x, size_t n, bool sample_clock = false) {
         windowcf_write(hist, x, n);
         filled += n;
         if (filled < nfft)
             return;
-        uint64_t now = get_time();
-        if (now - last < ms)
-            return;
-        last = now;
+        if (sample_clock) {
+            /* Two RTL packets are 4 ms at every zoom. Keep the overlap at
+             * higher zoom so the line rate is independent of USB jitter. */
+            filled = nfft - 2 * n;
+        } else {
+            uint64_t now = get_time();
+            if (now - last < ms)
+                return;
+            last = now;
+            filled = nfft;
+        }
 
         cfloat *r;
 
@@ -341,6 +348,11 @@ static void feed(cfloat *x, uint16_t n, firdecim_crcf decim, Panorama *sp, Panor
      * same bins of the whole span spread over fewer Hz, which was a stretch, not a zoom */
     bool  sp_on  = spectrum_on();
     bool  wf_dec = wf && waterfall_zoomed();
+#ifdef BOARD_RTLSDR
+    constexpr bool sample_clock = true;
+#else
+    constexpr bool sample_clock = false;
+#endif
 
     if (decim && (sp_on || wf_dec)) {
         size_t m = n / zoom;
@@ -349,14 +361,14 @@ static void feed(cfloat *x, uint16_t n, firdecim_crcf decim, Panorama *sp, Panor
         if (sp_on)
             sp->push(iq_dec, m);
         if (wf_dec)
-            wf->push(iq_dec, m);
+            wf->push(iq_dec, m, sample_clock);
         if (wf && !wf_dec)
-            wf->push(iq, n);        /* the picture keeps the whole span: the raw IQ */
+            wf->push(iq, n, sample_clock);        /* the picture keeps the whole span: the raw IQ */
     } else {
         if (sp_on)
             sp->push(iq, n);
         if (wf)
-            wf->push(iq, n);        /* also when hidden: the S-meter reads it */
+            wf->push(iq, n, sample_clock);        /* also when hidden: the S-meter reads it */
     }
 }
 
@@ -532,13 +544,13 @@ static void frame_out(uint64_t now, bool tx, uint32_t base_freq) {
         pthread_mutex_unlock(&snap_mux);
     }
 
-    if (waterfall_enabled.load(std::memory_order_relaxed))
-        waterfall_data(wf_db, WATERFALL_NFFT, tx, base_freq, span);
-
     if (tx)
         after_tx = 2;
     else
         auto_levels(now);
+
+    if (waterfall_enabled.load(std::memory_order_relaxed))
+        waterfall_data(wf_db, WATERFALL_NFFT, tx, base_freq, span);
 }
 
 /* * Entry points * */
@@ -764,8 +776,10 @@ static void on_freq_change(Subject *subj, void *user_data) {
     tune_break.store(true, std::memory_order_relaxed);
     settle = now - last_ms > TURNING_MS ? settle_frames() : 0;
     last_ms = now;
+#ifndef BOARD_RTLSDR
     if (base_ver.rev < 8)
         cur_freq = static_cast<SubjectT<int32_t> *>(subj)->get();
+#endif
 }
 
 #ifdef BOARD_X6200

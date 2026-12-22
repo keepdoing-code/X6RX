@@ -50,6 +50,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 #if defined(__ARM_NEON)
 #include <arm_neon.h>
@@ -57,6 +58,7 @@
 
 #define SAMPLE_RATE     256000      /* the stream the GUI reads: 256 kS/s, +-128 kHz */
 #define SAMPLES         512         /* per packet, as the X6100's fp32 packet (2 ms here) */
+#define USB_TRANSFERS   12
 #define READ_BLOCK      4096        /* bytes per read from the dongle, /4 buffers of it: 16384 B */
 #define RING_SAMPLES    (READ_BLOCK * 16)   /* the ring between the reader and the packets: 0.26 s */
 #define IQ_SAMPLES      1000000             /* RTLSDR_IQ's recording: ~3.9 s at 256 kS/s, 8 MB */
@@ -95,7 +97,8 @@ static struct {
 static rtlsdr_dev_t *dev;           /* the opened dongle, NULL until hw_control_init opens it */
 static int32_t  center_hz;          /* what the stream is centred on: hw_pack_t.lo_freq */
 static int32_t  flushed_center;     /* the centre the ring was last emptied on */
-static atomic_int pending_hz;       /* where the dial asks the dongle to go, 0: no retune asked */
+static atomic_int requested_hz;     /* latest active dial, retained until the hardware follows */
+static uint64_t retry_ns;
 static atomic_int     pending_gain;     /* a gain is asked for (a flag; frontend_apply reads the registers) */
 static atomic_ullong  gain_asked_ns;    /* when the last ask came */
 static uint64_t       gain_applied_ns;  /* when the tuner last took one */
@@ -276,11 +279,8 @@ int32_t hw_rf_gain_db10(void) {
 /* When the next packet is due, as hw_stub.c keeps it (hw_start, hw_flow_read) */
 static uint64_t next_pack_ns;
 
-/* A retune that flushed the ring: no packet is handed over until the reader has refilled it. The
- * packet that would come out meanwhile is mostly the zero fill of an empty ring — near silence —
- * and the display reads that as the band going quiet: the noise floor follows it down and the
- * waterfall flashes white (worst while the dial turns, a flush per step). Zero disables the wait */
-static uint64_t ring_refill_ns;
+/* Skip queued USB buffers after a band change, before publishing any more IQ. */
+static unsigned discard_blocks;    /* protected by ring_lock */
 
 /* ---- The clock and the ring between the reader and the packets ------------------------------ */
 
@@ -295,8 +295,13 @@ static size_t          ring_head, ring_count;
 static pthread_mutex_t ring_lock = PTHREAD_MUTEX_INITIALIZER;
 static atomic_ullong   last_rx_ns;  /* when the last sample came: a wedged dongle stops sending */
 
-static void ring_push(const float _Complex *s, size_t n) {
+static bool ring_push(const float _Complex *s, size_t n) {
     pthread_mutex_lock(&ring_lock);
+    if (discard_blocks) {
+        discard_blocks--;
+        pthread_mutex_unlock(&ring_lock);
+        return false;
+    }
     for (size_t i = 0; i < n; i++) {
         ring[(ring_head + ring_count) % RING_SAMPLES] = s[i];
         if (ring_count == RING_SAMPLES) {
@@ -307,11 +312,12 @@ static void ring_push(const float _Complex *s, size_t n) {
     }
     pthread_mutex_unlock(&ring_lock);
     atomic_store(&last_rx_ns, now_ns());
+    return true;
 }
 
 static size_t ring_pull(float _Complex *dst, size_t want) {
     pthread_mutex_lock(&ring_lock);
-    size_t n = ring_count < want ? ring_count : want;
+    size_t n = ring_count < want ? 0 : want;
     for (size_t i = 0; i < n; i++) {
         dst[i] = ring[(ring_head + i) % RING_SAMPLES];
     }
@@ -328,6 +334,7 @@ static void ring_flush(void) {
     pthread_mutex_lock(&ring_lock);
     ring_head  = 0;
     ring_count = 0;
+    discard_blocks = USB_TRANSFERS + 1; /* pending USB transfers and the callback in progress */
     pthread_mutex_unlock(&ring_lock);
 }
 
@@ -499,8 +506,8 @@ static void reader_cb(unsigned char *buf, uint32_t length, void *ctx) {
      * [prefix | block] run starts at index n_in */
     memmove(in_i, in_i + n_in, PREFIX * sizeof(float));
     memmove(in_q, in_q + n_in, PREFIX * sizeof(float));
-    if (n_out) {
-        ring_push(out, n_out);
+    if (n_out && !ring_push(out, n_out)) {
+        decim_reset();  /* only the USB thread touches the FIR while streaming */
     }
 }
 
@@ -520,8 +527,9 @@ static bool device_open(void) {
      * reader_cb decimates by ten to the stream's 256 kS/s */
     r = rtlsdr_set_sample_rate(d, HW_RATE);
     if (r != 0) {
-        fprintf(stderr, "hw_rtlsdr: cannot set %d Hz: %s — the decimation will be mistuned\n",
-                HW_RATE, strerror(errno));
+        fprintf(stderr, "hw_rtlsdr: cannot set sample rate %d: %d\n", HW_RATE, r);
+        rtlsdr_close(d);
+        return false;
     }
     /* Clear the bulk endpoint's HALT: after a wedged controller a dongle can come back with
      * 0x81 stalled — every read then fails with PIPE and no sample ever arrives (seen on the
@@ -534,7 +542,16 @@ static bool device_open(void) {
     gain_step_n = (n > 0 && n <= (int)(sizeof gain_steps / sizeof gain_steps[0])) ? n : 0;
     /* Until frontend_apply() sets the gain: the table's middle, what the S-meter counts 0 at */
     atomic_store(&applied_gain_db10, gain_step_n > 0 ? gain_steps[gain_step_n / 2] : 0);
-    rtlsdr_set_center_freq(d, (uint32_t)center_hz);
+    int32_t target = atomic_load(&requested_hz);
+    r = rtlsdr_set_center_freq(d, (uint32_t)target);
+    if (r != 0) {
+        fprintf(stderr, "hw_rtlsdr: cannot tune to %d Hz: %d\n", target, r);
+        rtlsdr_close(d);
+        return false;
+    }
+    center_hz = flushed_center = target;
+    retry_ns = 0;
+    ring_flush();
     dev = d;
     frontend_apply();               /* the gain, the AGC and the bias tee the registers ask for */
     atomic_store(&last_rx_ns, now_ns());    /* the 2 s of device_stalled() start from the open */
@@ -595,6 +612,7 @@ bool hw_init(void) {
     invert = !e || atoi(e) != 0;
 
     center_hz = vfo[reg_i[HW_VFO_CUR] & 1].freq;
+    atomic_store(&requested_hz, center_hz);
     flushed_center = center_hz;
     iq_load();
     return true;    /* radio_init goes on to hw_control_init, which opens the dongle and retries */
@@ -621,7 +639,7 @@ static bool      reader_up;    /* the reader thread runs: it stops before the de
 
 static void *reader_thread(void *arg) {
     (void)arg;
-    rtlsdr_read_async(dev, reader_cb, NULL, 0, READ_BLOCK * 4);
+    rtlsdr_read_async(dev, reader_cb, NULL, USB_TRANSFERS, READ_BLOCK * 4);
     return NULL;
 }
 
@@ -642,7 +660,6 @@ static void reader_stop(void) {
 
 void hw_start(void) {
     next_pack_ns   = 0;
-    ring_refill_ns = 0;
     if (dev) {
         reader_start();
     }
@@ -718,7 +735,7 @@ bool hw_set_i(hw_param_t p, int32_t v) {
          * placed its rows 101 kHz off the centre the GUI showed (black on one side until a
          * step of the dial flushed it) */
         int32_t f = vfo[v & 1].freq;
-        atomic_store(&pending_hz, f != center_hz ? f : 0);
+        atomic_store(&requested_hz, f);
         frontend_apply();           /* the AGC off pins the gain; the others hand it to the loop */
     }
     return true;
@@ -746,7 +763,7 @@ bool hw_vfo_set_freq(radio_vfo_t v, int32_t hz) {
          * decimator's history — done per step it stalled the dial and left the spectrum
          * crooked between steps. The radio thread applies it between packets, so a burst
          * retunes once and the stream stays whole */
-        atomic_store(&pending_hz, hz);
+        atomic_store(&requested_hz, hz);
     }
     return true;
 }
@@ -838,18 +855,31 @@ bool hw_flow_read(hw_pack_t *p) {
 
     /* The retune the dial asked for since the packet before: now, between packets, on this
      * thread — the dongle, the ring and the decimator change here, and the packets say so */
-    int32_t want = atomic_exchange(&pending_hz, 0);
-    if (want && dev) {
+    int32_t want = atomic_load(&requested_hz);
+    if (dev && (want != center_hz || retry_ns)) {
+        if (now < retry_ns) {
+            usleep(1000);
+            return false;
+        }
+        int direct = rtlsdr_get_direct_sampling(dev);
+        int rc = rtlsdr_set_center_freq(dev, (uint32_t)want);
+        if (rc != 0) {
+            fprintf(stderr, "hw_rtlsdr: tune to %d Hz failed: %d\n", want, rc);
+            retry_ns = now + 250000000ULL;
+            return false;
+        }
+        if (direct > 0 && rtlsdr_get_direct_sampling(dev) == 0) {
+            rtlsdr_set_tuner_gain_mode(dev, 1);
+            rtlsdr_set_tuner_gain(dev, atomic_load(&applied_gain_db10));
+        }
         center_hz = want;
-        rtlsdr_set_center_freq(dev, (uint32_t)want);
         /* A small step keeps the stream whole: the ring's old-centre IQ is mislabelled by
          * only the step, for a moment. A jump across the dial (another band, a click) empties
          * it, so no sample of the frequency left shows at the wrong one */
-        if (llabs((int64_t)want - flushed_center) > RETUNE_FLUSH_HZ) {
+        if (retry_ns || llabs((int64_t)want - flushed_center) > RETUNE_FLUSH_HZ) {
+            fprintf(stderr, "hw_rtlsdr: tuned %d -> %d Hz\n", flushed_center, want);
             ring_flush();
-            decim_reset();
             flushed_center   = want;
-            ring_refill_ns   = now;      /* hold the packets until the ring is full again */
             /* Another band: the loop restarts its level (the ring was flushed, so the tuner's
              * relock must not read as one) but keeps the gain it held — the new band's floor
              * is close to the old one's and the loop trims it in one estimate. Starting at the
@@ -857,25 +887,7 @@ bool hw_flow_read(hw_pack_t *p) {
              * in one step: the blast on every band change */
             agc_restart();
         }
-    }
-
-    /* The ring was just flushed and has not filled yet: wait for it rather than hand over a packet
-     * of the zero fill (near silence), which the display reads as the band going quiet. The reader
-     * refills within a callback (~3 ms), so this is a moment; the cap keeps a stopped reader from
-     * holding the stream up */
-    if (ring_refill_ns && dev && !iq_rec) {
-        pthread_mutex_lock(&ring_lock);
-        size_t have = ring_count;
-        pthread_mutex_unlock(&ring_lock);
-        if (have >= SAMPLES || now - ring_refill_ns > 60000000ULL) {
-            ring_refill_ns = 0;
-        } else {
-            /* The periodic wait below is skipped on this path, so the thread is kept from
-             * spinning on the read until the ring is full */
-            struct timespec ts = { 0, 500000 };   /* 0.5 ms */
-            nanosleep(&ts, NULL);
-            return false;
-        }
+        retry_ns = 0;
     }
 
     /* The RF gain the knob asked for, once it has rested: the latest ask only, and never
@@ -923,8 +935,9 @@ bool hw_flow_read(hw_pack_t *p) {
             return false;
         }
         got = ring_pull(buf, SAMPLES);
-        for (size_t i = got; i < SAMPLES; i++) {
-            buf[i] = 0.0f;     /* a short ring: silence keeps the cadence, the decoders do not stall */
+        if (!got) {
+            next_pack_ns = now + 500000ULL;
+            return false;
         }
     }
 
@@ -1022,7 +1035,6 @@ bool hw_flow_read(hw_pack_t *p) {
 
 void hw_flow_restart(void) {
     next_pack_ns   = 0;
-    ring_refill_ns = 0;
     if (iq_rec) {
         return;
     }
