@@ -808,6 +808,8 @@ void hw_poweroff(void) {
         rtlsdr_cancel_async(dev);
         if (reader_up)
             rtlsdr_cancel_async(dev);
+        if (reader_up)
+            rtlsdr_cancel_async(dev);
         reader_stop();
         rtlsdr_close(dev);
         dev = NULL;
