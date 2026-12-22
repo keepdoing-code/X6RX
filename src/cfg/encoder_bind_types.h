@@ -81,6 +81,8 @@ typedef enum {
     CTRL_WF_3D_TILT,
     CTRL_WF_3D_FLOOR,
     CTRL_BRIGHTNESS,      /* the screen's (Settings > Display > BACKLIGHT), 0-9 on a knob; VOL 2:2 (#271) */
+    CTRL_GAIN_TRIM,       /* the SDR's fine gain trim, -20..+20 dB on top of the hardware gain */
+    CTRL_WF_SPEED,        /* the waterfall's speed, 1 (5 lines/s) to 5 (30 lines/s) */
 
     CTRL_FAST_ACCESS_LAST,
 

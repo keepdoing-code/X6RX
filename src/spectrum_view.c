@@ -38,7 +38,7 @@
 #include <string.h>
 
 #define POINTS      BOARD_DISP_W         /* points of the trace, one a pixel across the screen */
-#define SPAN_HZ     100000      /* shown at zoom 1 */
+#define SPAN_HZ     BOARD_SPAN_HZ   /* shown at zoom 1 */
 #define TX_MIN      S4          /* the scale in TX, and the automatic one before the DSP sets it */
 #define TX_MAX      S9_20
 #define KEPT_SETTLE 8           /* traces after a retune not kept (kept_settle()) */

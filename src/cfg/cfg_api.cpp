@@ -82,6 +82,7 @@ ParamInt         *cfg_cluster_column      = nullptr;
 ParamInt         *cfg_cluster_order       = nullptr;
 ParamInt         *cfg_cluster_all_bands   = nullptr;
 ParamInt         *cfg_waterfall_ref       = nullptr;
+ParamInt         *cfg_gain_trim           = nullptr;
 ParamInt         *cfg_smeter_cal          = nullptr;
 ParamInt         *cfg_smeter_pre          = nullptr;
 ParamInt         *cfg_smeter_att          = nullptr;
@@ -97,7 +98,6 @@ ParamInt         *cfg_wf_3d_floor         = nullptr;
 ParamInt         *cfg_wf_3d_peak          = nullptr;
 ParamInt         *cfg_wf_3d_glide         = nullptr;
 ParamInt         *cfg_wf_3d_range         = nullptr;
-ParamInt         *cfg_wf_closeup          = nullptr;
 ParamText        *cfg_encoder_bind        = nullptr;
 ParamInt         *cfg_power_display       = nullptr;
 ParamInt         *cfg_callsign_show       = nullptr;
@@ -145,19 +145,6 @@ ParamInt         *cfg_field_boot          = nullptr;
 ParamInt         *cfg_field_respot        = nullptr;
 ParamInt         *cfg_voice_msg_gain      = nullptr;
 ParamInt         *cfg_bt_mic_gain         = nullptr;
-ParamInt         *cfg_bt_mic_agc          = nullptr;
-ParamInt         *cfg_bt_mic_agc_t        = nullptr;
-ParamInt         *cfg_bt_mic_eq           = nullptr;
-ParamInt         *cfg_bt_mic_eq_bass      = nullptr;
-ParamInt         *cfg_bt_mic_eq_mid       = nullptr;
-ParamInt         *cfg_bt_mic_eq_treble    = nullptr;
-ParamInt         *cfg_bt_mic_eq_overs     = nullptr;
-ParamInt         *cfg_bt_btn_ptt          = nullptr;
-ParamInt         *cfg_bt_btn_ptt_s        = nullptr;
-ParamInt         *cfg_bt_rx_eq            = nullptr;
-ParamInt         *cfg_bt_rx_eq_bass       = nullptr;
-ParamInt         *cfg_bt_rx_eq_mid        = nullptr;
-ParamInt         *cfg_bt_rx_eq_treble     = nullptr;
 ParamInt         *cfg_voice_mode          = nullptr;
 ParamInt         *cfg_voice_lang          = nullptr;
 ParamInt         *cfg_voice_rate          = nullptr;
@@ -356,6 +343,7 @@ void cfg_api_init(void (*on_db_error)(const char *)) {
     cfg_cluster_order    = &cfg_sm.p_cluster_order;
     cfg_cluster_all_bands = &cfg_sm.p_cluster_all_bands;
     cfg_waterfall_ref    = &cfg_sm.p_waterfall_ref;
+    cfg_gain_trim        = &cfg_sm.p_gain_trim;
     cfg_smeter_cal       = &cfg_sm.p_band_smeter_cal;
     cfg_smeter_pre       = &cfg_sm.p_smeter_pre;
 #ifdef BOARD_X6200
@@ -375,7 +363,6 @@ void cfg_api_init(void (*on_db_error)(const char *)) {
     cfg_wf_3d_peak       = &cfg_sm.p_wf_3d_peak;
     cfg_wf_3d_glide      = &cfg_sm.p_wf_3d_glide;
     cfg_wf_3d_range      = &cfg_sm.p_wf_3d_range;
-    cfg_wf_closeup       = &cfg_sm.p_wf_closeup;
     cfg_encoder_bind     = &cfg_sm.p_encoder_bind;
     cfg_power_display    = &cfg_sm.p_power_display;
     cfg_callsign_show    = &cfg_sm.p_callsign_show;
@@ -423,19 +410,6 @@ void cfg_api_init(void (*on_db_error)(const char *)) {
     cfg_field_respot     = &cfg_sm.p_field_respot;
     cfg_voice_msg_gain   = &cfg_sm.p_voice_msg_gain;
     cfg_bt_mic_gain      = &cfg_sm.p_bt_mic_gain;
-    cfg_bt_mic_agc       = &cfg_sm.p_bt_mic_agc;
-    cfg_bt_mic_agc_t     = &cfg_sm.p_bt_mic_agc_t;
-    cfg_bt_mic_eq        = &cfg_sm.p_bt_mic_eq;
-    cfg_bt_mic_eq_bass   = &cfg_sm.p_bt_mic_eq_bass;
-    cfg_bt_mic_eq_mid    = &cfg_sm.p_bt_mic_eq_mid;
-    cfg_bt_mic_eq_treble = &cfg_sm.p_bt_mic_eq_treble;
-    cfg_bt_mic_eq_overs  = &cfg_sm.p_bt_mic_eq_overs;
-    cfg_bt_btn_ptt       = &cfg_sm.p_bt_btn_ptt;
-    cfg_bt_btn_ptt_s     = &cfg_sm.p_bt_btn_ptt_s;
-    cfg_bt_rx_eq         = &cfg_sm.p_bt_rx_eq;
-    cfg_bt_rx_eq_bass    = &cfg_sm.p_bt_rx_eq_bass;
-    cfg_bt_rx_eq_mid     = &cfg_sm.p_bt_rx_eq_mid;
-    cfg_bt_rx_eq_treble  = &cfg_sm.p_bt_rx_eq_treble;
     cfg_voice_mode       = &cfg_sm.p_voice_mode;
     cfg_voice_lang       = &cfg_sm.p_voice_lang;
     cfg_voice_rate       = &cfg_sm.p_voice_rate;
@@ -581,10 +555,4 @@ int cfg_smeter_cal_bands(int *start, char (*names)[16], int *vals, int max) {
         vals[n++] = val;
     }
     return n;
-}
-
-uint32_t wf_closeup_span_hz(int32_t v) {
-    static const uint32_t span[] = {0, 2000, 5000, 10000};
-
-    return v >= 1 && v <= 3 ? span[v] : 0;
 }

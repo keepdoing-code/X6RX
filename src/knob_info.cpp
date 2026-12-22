@@ -30,6 +30,9 @@ extern "C" {
 #include "screen_idle.h"
 #include "screen_light.h"
 #include "theme.h"
+#include "band_plan.h"
+#include "waterfall_view.h"
+#include "cfg/cfg_api.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -74,7 +77,7 @@ static Knob on_off(const char *name, SubjectT<int32_t> &s) {
 static const std::map<int, Knob> knobs = {
     {CTRL_VOL, num("Volume", cfg_sm.p_volume)},
     {CTRL_SQL, num("Voice SQL", cfg_sm.p_squelch)},
-    {CTRL_RFG, num("RF gain", cfg_sm.p_rfgain)},
+    {CTRL_RFG, {"RF gain", &cfg_sm.p_rfgain, [] { return std::string(rf_gain_text(cfg_sm.p_rfgain.get())); }}},
     {CTRL_FILTER_LOW, num("Filter low", cfg_sm.cp_cur_filter_low)},
     {CTRL_FILTER_HIGH, num("Filter high", cfg_sm.cp_cur_filter_high)},
     {CTRL_FILTER_BW, num("Filter bw", cfg_sm.cp_cur_filter_bw)},
@@ -88,6 +91,8 @@ static const std::map<int, Knob> knobs = {
     {CTRL_XIT, num("XIT", cfg_sm.p_xit)},
     {CTRL_IF_SHIFT, num("IF shift", cfg_sm.p_band_if_shift)},
     {CTRL_WF_REF, num("WF ref", cfg_sm.p_waterfall_ref)},
+    {CTRL_WF_SPEED, num("WF speed", cfg_sm.p_waterfall_speed)},
+    {CTRL_GAIN_TRIM, num("Fine gain", cfg_sm.p_gain_trim)},
     {CTRL_WF_MODE, pick("WF mode", cfg_sm.p_wf_mode, {"Centered", "Fixed"})},
     {CTRL_WF_3D, on_off("WF 3D", cfg_sm.p_wf_3d)},
     {CTRL_WF_3D_DEPTH, num("3D depth", cfg_sm.p_wf_3d_depth)},
@@ -135,16 +140,7 @@ static const std::map<int, Knob> knobs = {
     {CTRL_CW_TUNE, on_off("CW tuner", cfg_sm.p_cw_tune)},
     {CTRL_CW_DECODER_SNR, num("CW decoded snr", cfg_sm.p_cw_decoder_snr)},
     {CTRL_CW_PEAK_ON, on_off("CW peak", cfg_sm.p_cw_peak_on)},
-#ifdef BOARD_X6200      /* in tenths there (board.h) */
-    {CTRL_CW_PEAK_Q, {"CW peak Q", &cfg_sm.p_cw_peak_q, [] {
-        char q[16];
-
-        snprintf(q, sizeof(q), "%0.1f", cfg_sm.p_cw_peak_q.get() / (float)BOARD_CW_PEAK_Q_DIV);
-        return std::string(q);
-    }}},
-#else
     {CTRL_CW_PEAK_Q, num("CW peak Q", cfg_sm.p_cw_peak_q)},
-#endif
 };
 
 /* One of the two lines */
@@ -247,6 +243,19 @@ static bool      covered;           /* the full-screen waterfall is over them (k
 
 static void show_lines();
 
+/* How high a line is: at least LINE_H, more in VISION's bigger type (#82) */
+static lv_coord_t line_h = LINE_H;
+
+/* The bottom of the two lines: just over the buttons; with the 2D waterfall's band plan strip over the
+ * buttons' room, just over that strip instead */
+static lv_coord_t lines_y(void) {
+    lv_coord_t y = BOARD_DISP_H - BTN_HEIGHT - 5;
+    if (!waterfall_view_3d() && param_i_get(cfg_band_plan)) {
+        y = BOARD_DISP_H - ((buttons_hidden() ? 0 : buttons_h) + BAND_PLAN_H) - 3;
+    }
+    return y;
+}
+
 static void knob_info_cb(Subject *subj, void *user_data) {
     enabled = cfg_sm.p_knob_info.get();
 }
@@ -260,18 +269,14 @@ static void stay_cb(Subject *subj, void *user_data) {
 }
 
 void knobs_init(lv_obj_t *parent) {
-    lv_coord_t y = BOARD_DISP_H - BTN_HEIGHT - 5;     /* just over the buttons */
-
-    vol_line.make(parent, y - LINE_H * 2);
-    mfk_line.make(parent, y - LINE_H);
+    vol_line.make(parent, lines_y() - LINE_H * 2);
+    mfk_line.make(parent, lines_y() - LINE_H);
 
     /* A line as high as its box at least: in VISION's bigger type the boxes are 35 px, the
      * two lay over each other and the MFK one ran 3 px under the buttons (#82) */
     lv_obj_update_layout(mfk_line.obj());
-    lv_coord_t h = LV_MAX(LINE_H, lv_obj_get_height(mfk_line.obj()));
-
-    lv_obj_set_y(vol_line.obj(), y - h * 2);
-    lv_obj_set_y(mfk_line.obj(), y - h);
+    line_h = LV_MAX(LINE_H, lv_obj_get_height(mfk_line.obj()));
+    knobs_place();
     tucked = false;     /* made shown, as the buttons are (buttons_init()) */
     covered = false;    /* a theme change ends the full-screen waterfall first (main_screen_set_theme()) */
     cfg_sm.p_knob_info.subscribe_delayed_and_notify(knob_info_cb, nullptr);
@@ -292,6 +297,19 @@ static void show_lines() {
             lv_obj_add_flag(l, LV_OBJ_FLAG_HIDDEN);
         }
     }
+}
+
+void knobs_place(void) {
+    if (!vol_line.obj() || !mfk_line.obj()) {
+        return;
+    }
+    lv_coord_t y = lines_y();
+    lv_obj_set_y(vol_line.obj(), y - line_h * 2);
+    lv_obj_set_y(mfk_line.obj(), y - line_h);
+}
+
+lv_coord_t knobs_top(void) {
+    return lines_y() - line_h * 2;
 }
 
 void knobs_display(bool on) {

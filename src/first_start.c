@@ -2,7 +2,7 @@
  *  SPDX-License-Identifier: LGPL-2.1-or-later
  *
  *  OpenX6X00 - the first-start guide: six steps over the main screen, the language, a Bluetooth keyboard, WiFi, the
- *  callsign and locator, the country, the clock and its time zone, each with Back, Skip and Next, then a last screen
+ *  callsign and locator, the country, the clock and its time zone, each with Back and Next, then a last screen
  *  with what was set and where the manual and the web configurator are. An app window like the others: F1-F5 for its
  *  buttons, the MFK walks its controls and a press chooses, a touch does the same. The radio receives under it all the
  *  while, the main knob tunes and VOL is the volume. It reuses what Settings has: the language list, Settings >
@@ -82,21 +82,19 @@ static void key_cb(lv_event_t *e);
 static void back_press(button_data_t *b);
 static void act1_press(button_data_t *b);
 static void act2_press(button_data_t *b);
-static void skip_press(button_data_t *b);
 static void next_press(button_data_t *b);
 static const char *back_label(void);
 static const char *act1_label(void);
 static const char *act2_label(void);
-static const char *skip_label(void);
 static const char *next_label(void);
 
 static button_data_t btn_back = {.type = BTN_TEXT_FN, .label_fn = back_label, .press = back_press};
 static button_data_t btn_act1 = {.type = BTN_TEXT_FN, .label_fn = act1_label, .press = act1_press};
 static button_data_t btn_act2 = {.type = BTN_TEXT_FN, .label_fn = act2_label, .press = act2_press};
-static button_data_t btn_skip = {.type = BTN_TEXT_FN, .label_fn = skip_label, .press = skip_press};
 static button_data_t btn_next = {.type = BTN_TEXT_FN, .label_fn = next_label, .press = next_press};
 
-static buttons_page_t page = {{&btn_back, &btn_act1, &btn_act2, &btn_skip, &btn_next}};
+/* No Skip: the guide is walked to its end (#F2, the user asked for the skip gone). F4 is left empty */
+static buttons_page_t page = {{&btn_back, &btn_act1, &btn_act2, NULL, &btn_next}};
 
 static dialog_t dialog = {
     .run          = false,
@@ -110,11 +108,9 @@ dialog_t *dialog_first_start = &dialog;
 
 static bool              shown;         /* the window is up (dialog.obj stays set after a close) */
 static int               step;
-static bool              skipped[STEPS];
 static bool              detour;        /* gave way to the WiFi window, or to the screen built again in another
                                            language: back on the step, nothing marked */
 static bool              finished;      /* Done: closed with nothing more to say */
-static first_start_esc_t esc;
 static int               typing;        /* the keyboard open for KBD_CALLSIGN or KBD_QTH */
 static int               focus_back;    /* the control to focus once the step is built again, its place in items */
 
@@ -372,7 +368,6 @@ static void lang_cb(lv_event_t *e) {
     if (i >= n_langs) {
         return;
     }
-    first_start_esc_reset(&esc);
     params_str_set(&params.language, langs[i].code);
     params_flush();
     if (!i18n_load(langs[i].code)) {
@@ -483,7 +478,6 @@ static void btk_scan(void) {
     if (!btk_can_scan()) {
         return;
     }
-    first_start_esc_reset(&esc);
     btk_kept.n     = 0;
     btk_scan_asked = true;
     btk_pair_asked = false;
@@ -500,7 +494,6 @@ static void btk_turn_on(void) {
     } else {
         return;
     }
-    first_start_esc_reset(&esc);
     btk_turn_on_at = lv_tick_get() | 1;     /* 0 is "not pressed" */
     bt_dev_refresh();
 }
@@ -522,7 +515,6 @@ static void btk_pick_cb(lv_event_t *e) {
     if (i < 0 || i >= btk_out.n_shown || bt_dev_busy()) {
         return;
     }
-    first_start_esc_reset(&esc);
     btk_pair_asked = true;
     bt_dev_connect(btk_in.devs[btk_out.shown[i]].addr);
 }
@@ -576,11 +568,11 @@ static void build_keyboard(void) {
             say = "Bluetooth starting...";
             break;
         case FSK_NO_SERVICE:
-            say   = "Bluetooth is not running on this radio: Skip this step, or plug in a USB keyboard";
+            say   = "Bluetooth is not running on this radio: press Next to move on, or plug in a USB keyboard";
             color = TC(warn);
             break;
         case FSK_NO_ADAPTER:
-            say   = "No Bluetooth adapter found: Skip this step, or plug in a USB keyboard";
+            say   = "No Bluetooth adapter found: press Next to move on, or plug in a USB keyboard";
             color = TC(warn);
             break;
         case FSK_CHIP_OFF:
@@ -880,7 +872,6 @@ static void rebuild(void *arg) {
 }
 
 static void country_set(const char *cc) {
-    first_start_esc_reset(&esc);
     country_save(cc);
     zone_from_country();
     focus_back = 0;
@@ -1111,23 +1102,20 @@ static void build_done(void) {
         snprintf(s, sizeof(s), _("Connected to %s"), name);
         summary("WiFi", TC(ok), s);
     } else {
-        summary("WiFi", TC(warn), skipped[STEP_WIFI] ? "Skipped: Settings > Wireless joins a network later"
-                                                     : "Not connected: Settings > Wireless joins a network later");
+        summary("WiFi", TC(warn), "Not connected: Settings > Wireless joins a network later");
     }
     if (params.callsign.x[0]) {
         snprintf(s, sizeof(s), params.qth.x[0] ? _("%s, locator %s") : _("%s, no locator"), params.callsign.x,
                  params.qth.x);
         summary("Station", TC(ok), s);
     } else {
-        summary("Station", TC(warn), skipped[STEP_STATION] ? "Skipped: Settings > General > STATION has the callsign"
-                                                           : "No callsign: Settings > General > STATION has it");
+        summary("Station", TC(warn), "No callsign: Settings > General > STATION has it");
     }
     if (country_now()) {
         snprintf(s, sizeof(s), _("%s, band plan Region %i"), country_name(country_now()), band_plan_region());
         summary("Country", TC(ok), s);
     } else {
-        summary("Country", TC(text_dim), skipped[STEP_COUNTRY] ? "Skipped: Settings > General > STATION has it"
-                                                               : "Not set: Settings > General > STATION has it");
+        summary("Country", TC(text_dim), "Not set: Settings > General > STATION has it");
     }
     snprintf(s, sizeof(s), "%s, %s", kept ? (strcmp(kept, "NTP") ? _("Kept by the GPS") : _("Set by NTP"))
                                           : _("Not set by NTP or a GPS"), clock_zones[clock_zone_now()].label);
@@ -1142,8 +1130,7 @@ static void build_done(void) {
         }
         summary("Keyboard", TC(ok), btk_out.name[0] ? s : "Connected");
     } else {
-        summary("Keyboard", TC(text_dim), skipped[STEP_KEYBOARD] ? "Skipped: Settings > Bluetooth > DEVICES pairs one"
-                                                                 : "None: Settings > Bluetooth > DEVICES pairs one");
+        summary("Keyboard", TC(text_dim), "None: Settings > Bluetooth > DEVICES pairs one");
     }
 
     settings_network_name(name, sizeof(name));
@@ -1225,7 +1212,7 @@ static void build(void) {
         char keys[128];
         const char *a1 = act1_label(), *a2 = act2_label();
 
-        snprintf(keys, sizeof(keys), "%s%s%s%s%s%sF4 skip, F5 %s", step > STEP_LANG ? "F1 back, " : "",
+        snprintf(keys, sizeof(keys), "%s%s%s%s%s%sF5 %s", step > STEP_LANG ? "F1 back, " : "",
                  a1[0] ? "F2 " : "", a1, a1[0] ? ", " : "", a2[0] ? "F3 locator, " : "", "",
                  step < STEP_DONE ? "next" : "done");
         if (step >= STEP_DONE) {
@@ -1249,7 +1236,6 @@ static void build(void) {
 
 static void go(int to) {
     dt_save();
-    first_start_esc_reset(&esc);
     step       = to;
     focus_back = 0;
     build();
@@ -1329,7 +1315,7 @@ static void tick_cb(lv_timer_t *t) {
     }
 }
 
-/* Every close but the WiFi window's in its place sets the mark: finished, skipped, or left (GEN, another app) */
+/* Every close but the WiFi window's in its place sets the mark: finished, or left (GEN, another app) */
 static void mark_done(void) {
     param_i_set(cfg_first_start_done, 1);
 }
@@ -1339,13 +1325,10 @@ static void finish(void) {
     dialog_destruct();
 }
 
+/* ESC no longer skips the guide (#F2): on the last step it is Done, before that it does nothing */
 static void esc_pressed(void) {
     if (step == STEP_DONE) {
         finish();
-    } else if (first_start_esc(&esc, lv_tick_get())) {
-        dialog_destruct();
-    } else {
-        msg_update_text_fmt("Skip the guide?\nPress ESC again to skip it");
     }
 }
 
@@ -1376,7 +1359,6 @@ static void key_cb(lv_event_t *e) {
         default:
             /* The keyboard step, once a keyboard works: what is typed on it shows */
             if (btk_echo && fsk_echo_add(btk_typed, sizeof(btk_typed), key)) {
-                first_start_esc_reset(&esc);
                 btk_echo_show();
             }
             break;
@@ -1388,7 +1370,6 @@ static void construct_cb(lv_obj_t *parent) {
     shown = true;
     if (!detour) {      /* opened anew: from the first step; back from the WiFi window or a new language: on it */
         step = STEP_LANG;
-        memset(skipped, 0, sizeof(skipped));
         zone_by_country = false;
         btk_scan_asked  = btk_pair_asked = false;
         btk_kept.n      = 0;
@@ -1399,7 +1380,6 @@ static void construct_cb(lv_obj_t *parent) {
     finished = false;
     typing   = KBD_NONE;
     body     = NULL;
-    first_start_esc_reset(&esc);
     lv_obj_add_event_cb(dialog.obj, key_cb, LV_EVENT_KEY, NULL);
     build();
     tick = lv_timer_create(tick_cb, 500, NULL);
@@ -1450,10 +1430,6 @@ static const char *act2_label(void) {
     return step == STEP_STATION ? "Locator" : "";
 }
 
-static const char *skip_label(void) {
-    return step < STEP_DONE ? "Skip" : "";
-}
-
 static const char *next_label(void) {
     return step < STEP_DONE ? "Next" : "Done";
 }
@@ -1468,7 +1444,6 @@ static void act1_press(button_data_t *b) {
     if (typing) {
         return;
     }
-    first_start_esc_reset(&esc);
     switch (step) {
         case STEP_LANG:
             list_show(lang_dd);
@@ -1499,15 +1474,7 @@ static void act1_press(button_data_t *b) {
 
 static void act2_press(button_data_t *b) {
     if (!typing && step == STEP_STATION) {
-        first_start_esc_reset(&esc);
         kbd_open(KBD_QTH);
-    }
-}
-
-static void skip_press(button_data_t *b) {
-    if (!typing && step < STEP_DONE) {
-        skipped[step] = true;
-        go(step + 1);
     }
 }
 
@@ -1519,7 +1486,6 @@ static void next_press(button_data_t *b) {
         zone_from_country();    /* a country set before the guide: its zone too, when none was chosen */
     }
     if (step < STEP_DONE) {
-        skipped[step] = false;
         go(step + 1);
     } else {
         finish();

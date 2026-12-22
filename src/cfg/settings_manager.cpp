@@ -221,44 +221,6 @@ void SettingsManager::init_load(void (*on_db_error)(const char *msg)) {
     tx_shift_follow();
 }
 
-void SettingsManager::filter_default(int32_t *low, int32_t *high) {
-    ModeGroup group = mode_group((radio_mode_t)cp_cur_mode.get());
-    int32_t   lo    = mode_group_filter_low_default(group);
-    int32_t   hi    = mode_group_filter_high_default(group);
-
-    switch (filter_mode(cp_cur_mode.get())) {
-        case FilterMode::AM:
-        case FilterMode::FM:
-            lo = 0;
-            break;
-        case FilterMode::CW:
-            // hi is the width, centred on the key tone (cur_filter_low_compute)
-            lo = std::max(0, p_key_tone.get() - hi / 2);
-            hi = lo + hi;
-            break;
-        case FilterMode::SSB:
-        default:
-            break;
-    }
-    *low  = lo;
-    *high = hi;
-}
-
-void SettingsManager::filter_reset() {
-    ModeGroup group = mode_group((radio_mode_t)cp_cur_mode.get());
-    int32_t   lo    = mode_group_filter_low_default(group);
-    int32_t   hi    = mode_group_filter_high_default(group);
-
-    // Each edge is validated against the other: the low one first when it sits past the new high one
-    if (p_mode_filter_low.get() >= hi) {
-        p_mode_filter_low.set(lo);
-        p_mode_filter_high.set(hi);
-    } else {
-        p_mode_filter_high.set(hi);
-        p_mode_filter_low.set(lo);
-    }
-}
-
 void SettingsManager::on_mode_filter_low_not_found() {
     p_mode_filter_low.set_quiet(mode_group_filter_low_default((ModeGroup)p_mode_filter_low.context_id()));
 }
@@ -797,8 +759,15 @@ int32_t SettingsManager::filter_low_validate(int32_t v) {
 
 /* The highest edge the mode takes: 6 kHz, in the X6200's WFM 8 kHz. WFM goes to the base from -edge to +edge, which
  * its base (1.0.8) takes as one width and cuts at 16 kHz, the stock firmware's fixed WFM filter (#283, wfm_filter.h);
- * up to v0.3.12 the edge went to 10 kHz, all of 8 to 10 kHz the same 16 kHz at the base */
+ * up to v0.3.12 the edge went to 10 kHz, all of 8 to 10 kHz the same 16 kHz at the base.
+ * The SBC port has no base filter to obey: rx_demod.cpp cuts the channel out of the IQ stream itself, so the
+ * ceiling there is the stream and not the base. A wide FM filter is +-75 kHz (the 150 kHz of the broadcast band)
+ * and a narrow FM one is one 12.5 kHz channel, +-6.25 kHz */
 int32_t SettingsManager::filter_high_max() {
+#ifdef BOARD_RTLSDR
+    if (cp_cur_mode.get() == radio_mode_wfm) return SBC_WFM_BW_MAX / 2;
+    if (cp_cur_mode.get() == radio_mode_nfm) return SBC_NFM_BW_MAX / 2;
+#endif
     return cp_cur_mode.get() == radio_mode_wfm ? WFM_BW_MAX / 2 : 6000;
 }
 
@@ -847,6 +816,13 @@ int32_t SettingsManager::cur_filter_bw_compute() {
     if (cp_cur_mode.get() == radio_mode_wfm) {
         return wfm_bw_of_edge(p_mode_filter_high.get());
     }
+#ifdef BOARD_RTLSDR
+    /* There the dial asks for a width, so NFM shows its width too: an edge of 6250 reads 12500, the
+     * 12.5 kHz of a channel radio. AM and SAM keep the edge, as on the base */
+    if (cp_cur_mode.get() == radio_mode_nfm) {
+        return wfm_bw_of_edge(p_mode_filter_high.get());
+    }
+#endif
     return cp_cur_filter_high.get() - cp_cur_filter_low.get();
 }
 
@@ -894,6 +870,13 @@ void SettingsManager::cur_filter_bw_reverse(int32_t v) {
         p_mode_filter_high.set(wfm_edge_of_bw(v));
         return;
     }
+#ifdef BOARD_RTLSDR
+    /* What the dial read as a width, the edge takes back as half of it, in the mode's own ceiling */
+    if (cp_cur_mode.get() == radio_mode_nfm) {
+        p_mode_filter_high.set(wfm_edge_of_bw(clip(v, WFM_BW_MIN, SBC_NFM_BW_MAX)));
+        return;
+    }
+#endif
     v = clip(v, 10, filter_high_max());
     switch (filter_mode(cp_cur_mode.get())) {
         case FilterMode::AM:
@@ -1014,7 +997,13 @@ int32_t SettingsManager::mode_group_filter_high_default(ModeGroup group) {
         case MODE_GROUP_CW:
             return 500;
         case MODE_GROUP_WFM:
+#ifdef BOARD_RTLSDR
+            /* The SBC's stream carries the whole broadcast channel: the width the filter shade
+             * and the info bar show is the +-90 kHz the demodulator passes */
+            return SBC_WFM_BW_MAX / 2;
+#else
             return 8000;
+#endif
         default:
             return 4000;
     }
@@ -1054,12 +1043,15 @@ void SettingsManager::set_band_context(int band_id) {
     p_band_vfob_freq.set_context_id(band_id);
     p_band_vfoa_mode.set_context_id(band_id);
     p_band_vfob_mode.set_context_id(band_id);
+#ifndef BOARD_RTLSDR
+    /* Per band on the X6100/X6200; the SBC port keeps the front end on the radio (GLOBAL, #27), so no band context */
     p_band_vfoa_att.set_context_id(band_id);
     p_band_vfob_att.set_context_id(band_id);
     p_band_vfoa_pre.set_context_id(band_id);
     p_band_vfob_pre.set_context_id(band_id);
     p_band_vfoa_agc.set_context_id(band_id);
     p_band_vfob_agc.set_context_id(band_id);
+#endif
 }
 
 void SettingsManager::set_mode_context(int mode_id) {
@@ -1166,6 +1158,9 @@ void SettingsManager::load_band_vfo(int band_id, bool implicit, bool keep) {
             p_band_vfoa_mode.set_quiet(resolve_default_mode(p_band_vfoa_freq.get(), band_id));
         }
     }
+#ifndef BOARD_RTLSDR
+    /* The X6100/X6200 load ATT/PRE/AGC from the band; the SBC port keeps them on the radio (GLOBAL, #27): loaded
+     * once at start, a band switch leaves them, so no gain jump here */
     if (!keep_a) {
         int rc;
         rc = p_band_vfoa_att.load(band_id);
@@ -1175,6 +1170,7 @@ void SettingsManager::load_band_vfo(int band_id, bool implicit, bool keep) {
         rc = p_band_vfoa_agc.load(band_id);
         (void)rc;
     }
+#endif
 
     // VFOB frequency: skipped on an implicit switch when VFOB is the active VFO, or kept. Clamped like vfoa_freq when
     // loaded; none saved, the current vfoa_freq (B in use: the band start where that lies outside). With VFOA kept on
@@ -1215,6 +1211,7 @@ void SettingsManager::load_band_vfo(int band_id, bool implicit, bool keep) {
             p_band_vfob_mode.set_quiet(a_here(p_band_vfoa_mode, resolve_default_mode(p_band_vfob_freq.get(), band_id)));
         }
     }
+#ifndef BOARD_RTLSDR
     if (!keep_b) {
         int rc;
         rc = p_band_vfob_att.load(band_id);
@@ -1230,6 +1227,7 @@ void SettingsManager::load_band_vfo(int band_id, bool implicit, bool keep) {
             p_band_vfob_agc.set_quiet(a_here(p_band_vfoa_agc, p_band_vfoa_agc.get()));
         }
     }
+#endif
 
     // Where VFOB starts on a band new to it, saved as its own there: not saved, the VFO key away and back found it
     // where VFOA was on this band by then
@@ -1247,6 +1245,15 @@ int32_t SettingsManager::default_mode(int32_t freq) const {
         if (freq >= 108000000 && freq <= VHF_RX_MAX_FREQ) return radio_mode_am;
         return radio_mode_nfm;      /* the WR12: 2 m, 70 cm and the like */
     }
+#ifdef BOARD_RTLSDR
+    /* The port's dongle receives the FM broadcast band too (its HF runs to 1.766 GHz, so band_use says TX
+     * where the X6200 says RX): wide FM there, its stations' mode, as on the X6200. The airband above it is
+     * AM, and the utility traffic over the rest of the tuner (2 m and 70 cm, the ISM bands, the weather
+     * satellites, ADS-B) is narrow FM — its own default, the bands' opening modes in band_params aside */
+    if (freq >= VHF_RX_MIN_FREQ && freq < 108000000) return radio_mode_wfm;
+    if (freq >= 108000000 && freq <= VHF_RX_MAX_FREQ) return radio_mode_am;
+    if (freq > 30000000) return radio_mode_nfm;
+#endif
     if (freq >= 5250000 && freq <= 5450000) return radio_mode_usb;
     return freq < 10000000 ? radio_mode_lsb : radio_mode_usb;
 }
@@ -1255,6 +1262,13 @@ int32_t SettingsManager::default_mode(int32_t freq) const {
  * where every station is AM: it sounded garbled and hard to find (issue #9). FM broadcast and Airband (112, 113)
  * are receive bands of their own */
 int32_t SettingsManager::resolve_default_mode(int32_t freq, int32_t band_id) const {
+#ifdef BOARD_RTLSDR
+    /* FM broadcast on this port's band keys (migrations.c _17): wide FM, though band_use calls the band TX */
+    if (band_id == 112 && freq >= VHF_RX_MIN_FREQ && freq < 108000000) return radio_mode_wfm;
+    /* The port's utility bands (_19, 114-120) are not the broadcast bands: their frequency's own default (NFM
+     * over the tuner, AM on the airband), not the broadcast rule's AM */
+    if (band_id >= 114 && band_id <= 120) return default_mode(freq);
+#endif
     if (band_id >= 100 && band_id < 200 && band_use(freq, freq) != BAND_USE_RX) return radio_mode_am;
     return default_mode(freq);
 }

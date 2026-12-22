@@ -31,8 +31,7 @@
  *  need operate and control: one holder at a time for what touches the RF side, taken with
  *  "control take" (refused while the radio is on the air), given back with "control release";
  *  "ctl WHO MINE" tells every client who has it (none, local, tci, browser NAME). The log needs
- *  operate, as "field ref REF" (the Field Operations page: that reference chosen in Field Ops, as Ref... does,
- *  answered "field sent REF"; what came of it shows on the radio). An admin lists the sessions ("sessions" -> "sessions [...]") and ends one ("revoke
+ *  operate. An admin lists the sessions ("sessions" -> "sessions [...]") and ends one ("revoke
  *  N": its sockets close, its token is gone); "unpair" forgets the caller's own. A held PTT
  *  key is a lease: "key PTT 1 HOLD" presses it, HOLD the page's number for the press, and the
  *  page repeats it every second; the radio unkeys without it for three seconds, and after three
@@ -68,7 +67,7 @@
  *  CALL" and "js8 send TEXT" work the JS8 app (js8_window.c, through the types of remote_server.h), whose messages
  *  go out as "js8r {...}" (the last 64 to a page that opens later; one still coming in keeps its id as it grows),
  *  its state as "js8 {...}" (with "note": the answer to the last command) and, after "js8 wf 1", its waterfall as
- *  FT8's. Each SWR scan sweep goes out as "swr {name, lo, hi, w, v: [...]}" (remote_server_swr). "pos LAT
+ *  FT8's. "pos LAT
  *  LON [ACC]" gives the radio the phone's position (degrees, the accuracy in metres; Field Ops uses
  *  it when no GPS is plugged in, operate without control: it touches nothing of the RF side), "clk?
  *  MS" and "clk MS RTT" the phone's clock (clock_from_phone: the radio's set from it in the field,
@@ -282,7 +281,7 @@ static atomic_bool     forget_all_due;       /* Settings: every session revoked 
 
 /* What the panel clients are told; read from the radio every PANEL_MS */
 typedef struct {
-    int32_t freq, mode, flo, fhi, kt, agc, pre, att, nb, nr, sql, rfg, vol, pwr10, step, zoom, vfo, atu, bat;
+    int32_t freq, mode, flo, fhi, kt, agc, pre, att, nb, nr, sql, rfg, vol, pwr10, step, zoom, trim, vfo, atu, bat;
     int32_t tune, tune_s;   /* TUNE for an external tuner on, its time limit */
     bool    tx, lock;
     bool    ulock;          /* the user's lock alone (LOCK), not an app's hold: the page's LOCK button */
@@ -292,7 +291,7 @@ typedef struct {
 
 /* A change asked by a panel client, for the LVGL thread */
 typedef enum { P_FREQ, P_MODE, P_AGC, P_PRE, P_ATT, P_NB, P_NR, P_SQL, P_RFG, P_VOL, P_PWR, P_STEP, P_ZOOM, P_BAND,
-               P_VFO, P_FILTER, P_ATU, P_LOCK } pcmd_id_t;
+               P_VFO, P_FILTER, P_ATU, P_LOCK, P_GAIN_TRIM } pcmd_id_t;
 
 typedef struct {
     pcmd_id_t id;
@@ -1031,7 +1030,8 @@ static void panel_apply(void *arg) {
         case P_VOL:    param_i_set(cfg_volume, LV_CLAMP(0, p->a, BOARD_VOL_MAX)); break;
         case P_PWR:    cfg_pwr_set(LV_CLAMP((int)(BOARD_PWR_MIN * 10), p->a, (int)(BOARD_PWR_MAX * 10)) / 10.0f); break;
         case P_STEP:   param_i_set(cfg_mode_freq_step, LV_CLAMP(1, p->a, CFG_FREQ_STEP_MAX)); break;
-        case P_ZOOM:   param_i_set(cfg_mode_zoom, LV_CLAMP(1, p->a, 8)); break;
+        case P_ZOOM:   param_i_set(cfg_mode_zoom, LV_CLAMP(1, p->a, 16)); break;
+        case P_GAIN_TRIM: param_i_set(cfg_gain_trim, LV_CLAMP(-20, p->a, 20)); break;
         case P_BAND:
             if (!main_screen_band_locked())
                 cfg_band_load_next(p->a > 0);
@@ -1076,6 +1076,7 @@ static void panel_set(client_t *c, const char *name, const char *v1, const char 
         {"freq", P_FREQ}, {"mode", P_MODE}, {"agc", P_AGC},   {"pre", P_PRE},   {"att", P_ATT},
         {"nb", P_NB},     {"nr", P_NR},     {"sql", P_SQL},   {"rfg", P_RFG},   {"vol", P_VOL},
         {"pwr", P_PWR},   {"step", P_STEP}, {"zoom", P_ZOOM}, {"band", P_BAND}, {"vfo", P_VFO},
+        {"trim", P_GAIN_TRIM},
         {"filter", P_FILTER}, {"atu", P_ATU}, {"lock", P_LOCK},
     };
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
@@ -1123,6 +1124,7 @@ static void pstate_read(pstate_t *s) {
     s->pwr10 = (int32_t)lroundf(param_f_get(cfg_pwr) * 10.0f);
     s->step  = param_i_get(cfg_mode_freq_step);
     s->zoom  = param_i_get(cfg_mode_zoom);
+    s->trim  = param_i_get(cfg_gain_trim);
     s->vfo   = param_i_get(cfg_band_current_vfo);
     s->atu   = param_i_get(cfg_atu_enabled);
     s->bat   = radio_get_battery();
@@ -1139,11 +1141,11 @@ static void pstate_read(pstate_t *s) {
 static void pstate_line(char *buf, size_t n, const pstate_t *s) {
     snprintf(buf, n,
              "state {\"freq\":%d,\"mode\":%d,\"flo\":%d,\"fhi\":%d,\"kt\":%d,\"agc\":%d,\"pre\":%d,\"att\":%d,"
-             "\"nb\":%d,\"nr\":%d,\"sql\":%d,\"rfg\":%d,\"vol\":%d,\"pwr\":%d.%d,\"step\":%d,\"zoom\":%d,"
+             "\"nb\":%d,\"nr\":%d,\"sql\":%d,\"rfg\":%d,\"vol\":%d,\"pwr\":%d.%d,\"step\":%d,\"zoom\":%d,\"trim\":%d,"
              "\"vfo\":%d,\"atu\":%d,\"bat\":%d,\"tx\":%d,\"lock\":%d,\"tune\":%d,\"tune_s\":%d,\"ulock\":%d,"
              "\"cwrise\":%d,\"app\":\"%s\"}",
              s->freq, s->mode, s->flo, s->fhi, s->kt, s->agc, s->pre, s->att, s->nb, s->nr, s->sql, s->rfg, s->vol,
-             s->pwr10 / 10, s->pwr10 % 10, s->step, s->zoom, s->vfo, s->atu, s->bat, s->tx, s->lock, s->tune, s->tune_s,
+             s->pwr10 / 10, s->pwr10 % 10, s->step, s->zoom, s->trim, s->vfo, s->atu, s->bat, s->tx, s->lock, s->tune, s->tune_s,
              s->ulock, s->cwrise, s->app);
 }
 
@@ -1439,17 +1441,6 @@ static void wefax_status_line(char *buf, size_t n, const wefax_status_t *s) {
     k += snprintf(buf + k, n - k, ",\"plan\":%d,\"next\":", s->plan);
     k += json_str(buf + k, n - k, s->plan_next);
     snprintf(buf + k, n - k, "}");
-}
-
-/* LVGL thread (the SWR scan's): a sweep to the Panel pages that are open */
-void remote_server_swr(const char *json) {
-    char *line;
-
-    if (!atomic_load(&npanel) || !(line = malloc(strlen(json) + 5)))
-        return;
-    sprintf(line, "swr %s", json);
-    panel_broadcast(line);
-    free(line);
 }
 
 /* Any thread (the CW decoder's) */
@@ -2353,11 +2344,6 @@ static void name_clean(char *dst, size_t n, const char *src) {
         snprintf(dst, n, "browser");
 }
 
-/* The LVGL thread: the reference the phone chose (dialog_field_choose says on the screen what came of it) */
-static void field_ref_apply(void *arg) {
-    dialog_field_choose(arg);
-}
-
 static void handle_text(client_t *c, char *text) {
     char *a[4] = {0};
     int   n    = 0;
@@ -2371,21 +2357,6 @@ static void handle_text(client_t *c, char *text) {
     if (!strncmp(text, "js8 send ", 9)) {   /* the message as it is: it has spaces */
         if (allowed(c, ROLE_OPERATE, true) && !app_js8_cmd("send", text + 9))
             client_text(c, "err js8 send: an empty message, one too long, or the radio is busy");
-        return;
-    }
-    if (!strncmp(text, "field ref ", 10)) { /* the Field Operations page: "Choose on the radio"; a lighthouse has a space */
-        char ref[16];
-        if (!allowed(c, ROLE_OPERATE, false))
-            return;
-        size_t len = strlen(text + 10);
-        if (len == 0 || len >= sizeof(ref) || strspn(text + 10, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
-                                                                "0123456789-/ ") != len) {
-            client_text(c, "err field ref REF");
-            return;
-        }
-        memcpy(ref, text + 10, len + 1);
-        scheduler_put(field_ref_apply, ref, len + 1);
-        client_textf(c, "field sent %s", ref);
         return;
     }
     if (!strncmp(text, "log ", 4)) {        /* the text as it is: names have spaces */

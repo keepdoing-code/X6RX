@@ -8,6 +8,7 @@
 
 #include "clock.h"
 #include "info_bar.h"
+#include "load_stat.h"
 #include "ops_room.h"
 #include "board.h"
 
@@ -35,15 +36,83 @@ static lv_obj_t         *obj;
 static lv_obj_t         *time_label;
 static lv_obj_t         *sec_label;
 static lv_obj_t         *power_labels[4];  /* battery symbol, volts, ext symbol, volts or % */
+static lv_obj_t         *cpu_labels[2];    /* the processor's load: its chip icon, the % */
+static lv_obj_t         *cpu_temp_labels[2];    /* the processor's temperature: a thermometer icon, the °C */
 
 #define POWER_TURN_S    5       /* Power display Alternate: each for 5 s */
+#define CPU_TEMP_NONE   (-1000) /* cpu_temp_c(): no thermal zone to read (the label hidden) */
+#define CPU_LBL_W       41      /* the load's box, "100%" at Montserrat 16: a fixed width, or the centred row slides */
+#define CPU_TEMP_LBL_W  52      /* the temperature's box, "88°C" at Montserrat 16: fixed, the thermometer icon then stays */
 
 /* Montserrat has the battery and the bolt but no plug, for external power without charging:
  * fonts/power_sym_*.c add it and fall back to Montserrat for the rest */
 extern const lv_font_t  power_sym_14, power_sym_18, power_sym_22;
 #define SYMBOL_PLUG     "\xEF\x87\xA6"  /* U+F1E6 */
 
+/* The processor's load in the row under the clock: a chip (there is no such glyph in the fonts, and
+ * a battery's levels said nothing of a processor) in the load's colour and the % beside it, read
+ * from /proc/stat (load_stat.c) between two passes of show_time(). Alpha only: the colour comes
+ * from the theme's, as the battery's did */
+static const uint8_t cpu_chip_map[] = {
+    0x00, 0x00, 0x00, 0x00, 0xff, 0x00, 0x00, 0x00, 0xff, 0x00, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0xff, 0x00, 0x00, 0x00, 0xff, 0x00, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00,
+    0x00, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0x00, 0x00,
+    0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff,
+    0x00, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0x00, 0x00,
+    0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff,
+    0x00, 0x00, 0xff, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0xff, 0x00, 0x00,
+    0x00, 0x00, 0xff, 0x00, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0x00, 0x00, 0xff, 0x00, 0x00,
+    0x00, 0x00, 0xff, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0xff, 0x00, 0x00,
+    0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff,
+    0x00, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0x00, 0x00,
+    0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff,
+    0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0xff, 0x00, 0x00, 0x00, 0xff, 0x00, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0xff, 0x00, 0x00, 0x00, 0xff, 0x00, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00,
+};
+static const lv_img_dsc_t cpu_chip = {
+    .header.always_zero = 0,
+    .header.w           = 16,
+    .header.h           = 16,
+    .header.cf          = LV_IMG_CF_ALPHA_8BIT,
+    .data_size          = sizeof(cpu_chip_map),
+    .data               = cpu_chip_map,
+};
+
+/* The processor's temperature, beside the load (#F5): a thermometer (the same alpha-only scheme as the
+ * chip above; the colour comes from the theme). One °C readout is clearer than a bare number */
+static const uint8_t cpu_thermo_map[] = {
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+};
+static const lv_img_dsc_t cpu_thermo = {
+    .header.always_zero = 0,
+    .header.w           = 16,
+    .header.h           = 16,
+    .header.cf          = LV_IMG_CF_ALPHA_8BIT,
+    .data_size          = sizeof(cpu_thermo_map),
+    .data               = cpu_thermo_map,
+};
+
 static pthread_mutex_t  power_mux;
+
+static load_cpu_t       cpu_was;
+static bool             cpu_was_set;
 
 static lv_timer_t       *timer_time_sync;
 static time_t           last_time_sync=0;
@@ -138,6 +207,81 @@ const char *clock_hm(const struct tm *tm, char *buf, size_t size) {
     return buf;
 }
 
+/* The processor's load between two passes, % of all its cores; -1 while there is none to tell (the
+ * first pass, or a /proc/stat that does not read) */
+static int cpu_load_pct(void) {
+    static char buf[2048];  /* /proc/stat's cpu lines come first: the rest is not needed */
+    load_cpu_t  now;
+    int         pct = -1;
+
+    if (load_read("/proc/stat", buf, sizeof(buf)) && load_cpu_parse(buf, &now)) {
+        if (cpu_was_set) pct = load_cpu_pct(&cpu_was, &now);
+        cpu_was     = now;
+        cpu_was_set = true;
+    }
+    return pct;
+}
+
+/* The processor's temperature in °C from the SoC's thermal zone (millidegrees there); CPU_TEMP_NONE
+ * when there is none to read. The first zone that answers: Allwinner's is the CPU's */
+static int cpu_temp_c(void) {
+    for (int z = 0; z < 5; z++) {
+        char  path[64];
+        int   milli = 0;
+
+        snprintf(path, sizeof(path), "/sys/class/thermal/thermal_zone%i/temp", z);
+
+        FILE *f = fopen(path, "r");
+
+        if (!f) continue;
+        int ok = fscanf(f, "%i", &milli);
+
+        fclose(f);
+        if (ok == 1) return milli >= 0 ? (milli + 500) / 1000 : (milli - 500) / 1000;
+    }
+    return CPU_TEMP_NONE;
+}
+
+/* The load as a chip and the %, in the Load meter's colours (its LOAD_MID and LOAD_HIGH: the
+ * processor's own load, not the GUI thread's); the temperature beside them (#F5) */
+static void show_cpu_load(void) {
+    int  pct = cpu_load_pct();
+    int  tc  = cpu_temp_c();
+
+    if (cpu_labels[0]) {
+        if (pct < 0) {
+            lv_obj_add_flag(cpu_labels[0], LV_OBJ_FLAG_HIDDEN);
+            lv_label_set_text(cpu_labels[1], "");
+        } else {
+            lv_obj_clear_flag(cpu_labels[0], LV_OBJ_FLAG_HIDDEN);
+            lv_label_set_text_fmt(cpu_labels[1], "%i%%", pct);
+
+            load_level_t level = load_level(pct);
+            lv_color_t   col   = level == LOAD_LEVEL_HIGH ? TC(bar_high) : level == LOAD_LEVEL_MID ? TC(bar_mid) : TC(ok_bar);
+
+            lv_obj_set_style_img_recolor(cpu_labels[0], col, 0);
+            lv_obj_set_style_img_recolor_opa(cpu_labels[0], LV_OPA_COVER, 0);
+            lv_obj_set_style_text_color(cpu_labels[1], col, 0);
+        }
+    }
+    if (cpu_temp_labels[0]) {
+        if (tc <= CPU_TEMP_NONE) {
+            lv_obj_add_flag(cpu_temp_labels[0], LV_OBJ_FLAG_HIDDEN);
+            lv_label_set_text(cpu_temp_labels[1], "");
+        } else {
+            lv_obj_clear_flag(cpu_temp_labels[0], LV_OBJ_FLAG_HIDDEN);
+            lv_label_set_text_fmt(cpu_temp_labels[1], "%i\xC2\xB0""C", tc);
+
+            /* Like the load: green to 59 °C, yellow from 60, red from 75 (the SoC throttles near 85) */
+            lv_color_t col = tc >= 75 ? TC(bar_high) : tc >= 60 ? TC(bar_mid) : TC(ok_bar);
+
+            lv_obj_set_style_img_recolor(cpu_temp_labels[0], col, 0);
+            lv_obj_set_style_img_recolor_opa(cpu_temp_labels[0], LV_OPA_COVER, 0);
+            lv_obj_set_style_text_color(cpu_temp_labels[1], col, 0);
+        }
+    }
+}
+
 /* Black Metal, Total Black: the battery in the second row at the left of the box, or, while that row shows the
  * callsign and the locator (#343), up against SCOPE at its right, which leaves them the room (info_bar.c) */
 static void deck_power_place(void) {
@@ -161,6 +305,7 @@ static void show_time() {
 
     now = time(NULL);
     t = localtime(&now);
+    show_cpu_load();        /* under the clock, whatever the theme does with the time */
     if (theme_shape.ops_room) {     /* drawn in draw_cb */
         lv_obj_invalidate(obj);
         return;
@@ -334,6 +479,32 @@ lv_obj_t * clock_init(lv_obj_t * parent) {
         lv_obj_set_style_text_font(power_labels[i], i % 2 ? &sony_24 : &power_sym_18, 0);
         lv_obj_set_style_text_color(power_labels[i], TC(text_soft), 0);
     }
+    /* The processor's load after them, in the battery's place on a radio without one (this board):
+     * its chip and the % (show_cpu_load) */
+    cpu_labels[0] = lv_img_create(row);
+    lv_img_set_src(cpu_labels[0], &cpu_chip);
+    lv_obj_set_style_img_recolor(cpu_labels[0], TC(ok_bar), 0);
+    lv_obj_set_style_img_recolor_opa(cpu_labels[0], LV_OPA_COVER, 0);
+    cpu_labels[1] = lv_label_create(row);
+    /* The load and the temperature (below) share one face and size: Montserrat 16 (F5). Each carries a
+     * fixed box (min_width): the row is centred in the 168-px clock box, and with a content-sized label
+     * the widths changed with the text ("9%" to "100%") and the whole row slid — both icons wandered. The
+     * fixed boxes hold the icons in place, the numbers growing into the room to their right */
+    lv_obj_set_style_text_font(cpu_labels[1], &lv_font_montserrat_16, 0);
+    lv_obj_set_style_text_color(cpu_labels[1], TC(ok_bar), 0);
+    lv_obj_set_style_min_width(cpu_labels[1], CPU_LBL_W, 0);
+    /* The temperature after the %: Montserrat, whose face has the ° that the Sony ones lack, at the
+     * load's own size (F5). Tighter gaps: the clock box is 168 px wide */
+    cpu_temp_labels[0] = lv_img_create(row);
+    lv_img_set_src(cpu_temp_labels[0], &cpu_thermo);
+    lv_obj_set_style_img_recolor(cpu_temp_labels[0], TC(ok_bar), 0);
+    lv_obj_set_style_img_recolor_opa(cpu_temp_labels[0], LV_OPA_COVER, 0);
+    lv_obj_set_style_pad_left(cpu_temp_labels[0], 4, 0);
+    cpu_temp_labels[1] = lv_label_create(row);
+    lv_obj_set_style_text_font(cpu_temp_labels[1], &lv_font_montserrat_16, 0);
+    lv_obj_set_style_text_color(cpu_temp_labels[1], TC(ok_bar), 0);
+    lv_obj_set_style_min_width(cpu_temp_labels[1], CPU_TEMP_LBL_W, 0);
+    lv_obj_set_style_pad_left(cpu_labels[0], 4, 0);
     lv_obj_set_style_pad_left(power_labels[2], 4, 0);
     power_col  = 4;             /* new labels (a theme change): the usual gaps */
     power_half = 4;
@@ -348,6 +519,8 @@ lv_obj_t * clock_init(lv_obj_t * parent) {
         lv_obj_center(row);
         for (int i = 0; i < 4; i++)
             lv_obj_set_style_text_font(power_labels[i], i % 2 ? &sony_20 : &power_sym_22, 0);
+        lv_obj_set_style_text_font(cpu_labels[1], &lv_font_montserrat_16, 0);
+        lv_obj_set_style_text_font(cpu_temp_labels[1], &lv_font_montserrat_16, 0);
     }
     if (theme_shape.deck) {     /* "13:03:02" at the right of the first row, the voltages in the second */
         lv_obj_set_style_text_font(time_label, &sony_24, 0);
@@ -357,6 +530,8 @@ lv_obj_t * clock_init(lv_obj_t * parent) {
         lv_obj_align(row, LV_ALIGN_BOTTOM_LEFT, 0, -3);
         for (int i = 0; i < 4; i++)
             lv_obj_set_style_text_font(power_labels[i], i % 2 ? &sony_20 : &power_sym_14, 0);
+        lv_obj_set_style_text_font(cpu_labels[1], &lv_font_montserrat_16, 0);
+        lv_obj_set_style_text_font(cpu_temp_labels[1], &lv_font_montserrat_16, 0);
         lv_obj_set_style_text_color(power_labels[1], TC(text_mute), 0);
         lv_obj_set_style_text_color(power_labels[3], TC(text_mute), 0);
     }

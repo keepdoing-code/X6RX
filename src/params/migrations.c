@@ -379,8 +379,102 @@ static int _16_screen_saver() {
     return 0;
 }
 
-static int (*migrations[])() = {
-    _0_init_migrations,
+/* The RTL-SDR port receives the FM broadcast band (87.5-108 MHz, the V4's tuner): its band (112, _9's) goes on the band
+ * keys, opening at 101.6 MHz in wide FM, so a band key finds the stations there without a dial to 100 MHz first. The
+ * airband (113) stays off the keys: AM there is a listen-through-the-static affair, not a band to step to. */
+static int _17_rtlsdr_fm_band() {
+#ifdef BOARD_RTLSDR
+    if (sqlite3_exec(db,
+                     "UPDATE bands SET type = 1 WHERE id = 112 AND name = 'FM broadcast';"
+                     /* the frequency _9 opened it at, or the one inside the band it was left on: 101.6 MHz */
+                     "UPDATE band_params SET val = 101600000 WHERE bands_id = 112 AND name IN ('vfoa_freq', 'vfob_freq') "
+                     "AND val BETWEEN 87500000 AND 108000000;",
+                     NULL, NULL, NULL) != SQLITE_OK) {
+        printf("Cannot put FM broadcast on the band keys: %s\n", sqlite3_errmsg(db));
+        return 1;
+    }
+#endif
+    return 0;
+}
+
+/* The RTL-SDR port's CW decoder starts off: its text panel covered half of the waterfall, and on a
+ * receive-only dongle that is a lot of screen for a decoder few use. A radio that had it on
+ * (upstream's default) has it turned off once here; the CW page's Decoder key turns it back on */
+static int _18_rtlsdr_cw_decoder_off() {
+#ifdef BOARD_RTLSDR
+    if (sqlite3_exec(db, "UPDATE params SET val = 0 WHERE name = 'cw_decoder' AND val = 1;",
+                     NULL, NULL, NULL) != SQLITE_OK) {
+        printf("Cannot turn the CW decoder off: %s\n", sqlite3_errmsg(db));
+        return 1;
+    }
+#endif
+    return 0;
+}
+
+/* The RTL-SDR port's utility bands, all receive only and on the band keys: the airband (_9's 113, active here in
+ * AM), the weather satellites and the ISS, the ISM bands, ADS-B, and the VHF/UHF propagation beacons. The dongle's
+ * HF runs past all of them (BOARD_HF_MAX_HZ 1.766 GHz on this build), so band_use() calls them TX and default_mode()
+ * would open them in USB: band_params below gives each its own opening frequency and mode instead. The beacons
+ * (ids 303-305) sort above the port's 2 m and 70 cm (301, 302), so a frequency inside their sub-bands resolves to
+ * the beacon band and a band key lands on it, not on the wide band around it */
+static int _19_rtlsdr_utility_bands() {
+#ifdef BOARD_RTLSDR
+    if (sqlite3_exec(db,
+                     "UPDATE bands SET type = 1 WHERE id = 113 AND name = 'Airband';"
+                     /* _9 opened the airband at 118 MHz; take it to 127, inside the band, where it is left alone */
+                     "UPDATE band_params SET val = 127000000 WHERE bands_id = 113 "
+                     "AND name IN ('vfoa_freq', 'vfob_freq') AND val BETWEEN 118000000 AND 137000000;"
+                     "INSERT OR IGNORE INTO bands VALUES "
+                     "(114, 'ADS-B', 1085000000, 1095000000, 1),"
+                     "(115, 'Weather APT', 137000000, 137500000, 1),"
+                     "(116, 'Meteor LRPT', 137800000, 138000000, 1),"
+                     "(117, 'ISS', 145800000, 145990000, 1),"
+                     "(118, 'PMR446', 446000000, 446200000, 1),"
+                     "(119, '868 SRD', 863000000, 870000000, 1),"
+                     "(120, '915 ISM', 902000000, 928000000, 1),"
+                     "(303, '2m beacons', 144400000, 144500000, 1),"
+                     "(304, '70cm beacons', 432400000, 432500000, 1),"
+                     "(305, '23cm beacons', 1296800000, 1297000000, 1);"
+                     /* Modes: 6 AM (ADS-B), 7 NFM (the satellites, the ISS, the ISM bands), 4 CW (the beacons) */
+                     "INSERT OR IGNORE INTO band_params VALUES "
+                     "(114, 'vfoa_freq', 1090000000), (114, 'vfoa_mode', 6),"
+                     "(115, 'vfoa_freq', 137100000), (115, 'vfoa_mode', 7),"
+                     "(116, 'vfoa_freq', 137900000), (116, 'vfoa_mode', 7),"
+                     "(117, 'vfoa_freq', 145800000), (117, 'vfoa_mode', 7),"
+                     "(118, 'vfoa_freq', 446006000), (118, 'vfoa_mode', 7),"
+                     "(119, 'vfoa_freq', 868300000), (119, 'vfoa_mode', 7),"
+                     "(120, 'vfoa_freq', 915000000), (120, 'vfoa_mode', 7),"
+                     "(303, 'vfoa_freq', 144450000), (303, 'vfoa_mode', 4),"
+                     "(304, 'vfoa_freq', 432450000), (304, 'vfoa_mode', 4),"
+                     "(305, 'vfoa_freq', 1296900000), (305, 'vfoa_mode', 4);",
+                     NULL, NULL, NULL) != SQLITE_OK) {
+        printf("Cannot add the RTL-SDR utility bands: %s\n", sqlite3_errmsg(db));
+        return 1;
+    }
+#endif
+    return 0;
+}
+
+/* Port #27: the front end (ATT, PRE, AGC) is the radio's, not the band's, on the SBC build — as the RF gain already
+ * was. The per-band rows the radio had are lifted to the flat `params` table, so the settings in use survive the
+ * change: one active band's figures (the band the radio was left on, params 'band'). A radio that never set them has
+ * no row and keeps the GUI's own defaults; the band_params rows are left behind, unused */
+static int _20_rtlsdr_global_front_end() {
+#ifdef BOARD_RTLSDR
+    if (sqlite3_exec(db,
+                     "INSERT OR IGNORE INTO params(name, val) "
+                     "SELECT bp.name, bp.val FROM band_params bp JOIN params p ON p.name = 'band' "
+                     "WHERE bp.bands_id = p.val "
+                     "AND bp.name IN ('vfoa_att','vfoa_pre','vfoa_agc','vfob_att','vfob_pre','vfob_agc');",
+                     NULL, NULL, NULL) != SQLITE_OK) {
+        printf("Cannot lift the front-end settings to global: %s\n", sqlite3_errmsg(db));
+        return 1;
+    }
+#endif
+    return 0;
+}
+
+static int (*migrations[])() = {    _0_init_migrations,
     _1_create_ftx_table,
     _2_update_atu_freq,
     _3_update_spectrum_peak_hold,
@@ -397,6 +491,10 @@ static int (*migrations[])() = {
     _14_tx_outside_bands_off,
     _15_x6100_transverters_off,
     _16_screen_saver,
+    _17_rtlsdr_fm_band,
+    _18_rtlsdr_cw_decoder_off,
+    _19_rtlsdr_utility_bands,
+    _20_rtlsdr_global_front_end,
 };
 
 int migrations_apply(void) {

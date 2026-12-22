@@ -44,7 +44,22 @@ INSERT INTO bands VALUES
     (300, '4m',      70000000,  72000000, 1),
     (301, '2m',     144000000, 150000000, 1),
     (302, '70cm',   432000000, 438000000, 1),
-    (13,  '60m',      5351500,   5366500, 1);
+    (13,  '60m',      5351500,   5366500, 1),
+    -- The RTL-SDR port's utility bands, receive only (mirror of migration _19 for a fresh database):
+    -- the airband active in AM, the weather satellites and the ISS, the ISM bands, ADS-B, and the
+    -- VHF/UHF propagation beacons. band_use() hides those a build cannot tune (the ids are in the
+    -- port's range; the X6100/X6200 step over them)
+    (113, 'Airband', 118000000, 137000000, 1),
+    (114, 'ADS-B',  1085000000, 1095000000, 1),
+    (115, 'Weather APT', 137000000, 137500000, 1),
+    (116, 'Meteor LRPT', 137800000, 138000000, 1),
+    (117, 'ISS',     145800000, 145990000, 1),
+    (118, 'PMR446',  446000000, 446200000, 1),
+    (119, '868 SRD', 863000000, 870000000, 1),
+    (120, '915 ISM', 902000000, 928000000, 1),
+    (303, '2m beacons',  144400000, 144500000, 1),
+    (304, '70cm beacons', 432400000, 432500000, 1),
+    (305, '23cm beacons', 1296800000, 1297000000, 1);
 
 -- Where each band opens the first time: VFO A frequency and mode.
 -- Broadcast bands and 4m have none. 60 m opens in USB, the sideband used there.
@@ -69,7 +84,20 @@ INSERT INTO band_params VALUES
     (204, 'vfoa_freq',  27415000), (204, 'vfoa_mode', 6),
     (301, 'vfoa_freq', 145500000), (301, 'vfoa_mode', 7),
     (302, 'vfoa_freq', 433500000), (302, 'vfoa_mode', 7),
-    (13,  'vfoa_freq',   5360000), (13,  'vfoa_mode', 2);
+    (13,  'vfoa_freq',   5360000), (13,  'vfoa_mode', 2),
+    -- The RTL-SDR port's utility bands (mirror of migration _19): 6 AM (ADS-B), 7 NFM (the
+    -- satellites, the ISS, the ISM bands), 4 CW (the beacons)
+    (113, 'vfoa_freq', 127000000), (113, 'vfoa_mode', 6),
+    (114, 'vfoa_freq', 1090000000), (114, 'vfoa_mode', 6),
+    (115, 'vfoa_freq', 137100000), (115, 'vfoa_mode', 7),
+    (116, 'vfoa_freq', 137900000), (116, 'vfoa_mode', 7),
+    (117, 'vfoa_freq', 145800000), (117, 'vfoa_mode', 7),
+    (118, 'vfoa_freq', 446006000), (118, 'vfoa_mode', 7),
+    (119, 'vfoa_freq', 868300000), (119, 'vfoa_mode', 7),
+    (120, 'vfoa_freq', 915000000), (120, 'vfoa_mode', 7),
+    (303, 'vfoa_freq', 144450000), (303, 'vfoa_mode', 4),
+    (304, 'vfoa_freq', 432450000), (304, 'vfoa_mode', 4),
+    (305, 'vfoa_freq', 1296900000), (305, 'vfoa_mode', 4);
 
 -- General settings by name; those not listed take the GUI's own defaults.
 CREATE TABLE params (name TEXT PRIMARY KEY ON CONFLICT REPLACE, val INTEGER);

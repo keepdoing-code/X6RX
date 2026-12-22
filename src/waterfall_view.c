@@ -34,8 +34,6 @@
 #include "screen_light.h"
 #include "button_bar.h"
 #include "walkie.h"
-#include "wf3d_shape.h"
-#include "closeup_view.h"
 #include "lv_drivers/display/drm.h"
 
 #include <math.h>
@@ -45,7 +43,7 @@
 
 #define WIDTH       BOARD_DISP_W
 #define MAX_HEIGHT  BOARD_DISP_H     /* the buffers: the height changes live (spectrum on/off, its height) */
-#define SPAN_HZ     100000  /* shown at zoom 1 */
+#define SPAN_HZ     BOARD_SPAN_HZ  /* shown at zoom 1 */
 #define DATA_AT     (WATERFALL_NFFT / 2)    /* a row's data from this value on, as many again around them */
 #define ROW_BINS    (WATERFALL_NFFT * 2)
 #define TX_MIN      S4      /* the colour scale in TX, and the automatic one before the DSP sets it */
@@ -81,6 +79,7 @@ static lv_opa_t      out_opa;
 static lv_point_t    vfo_line_points[] = {{0, 0}, {0, 0}};
 
 static lv_coord_t    height;
+static int32_t       row_px = 1;        /* pixels a line takes: 2 on the SBC, where the lines came thin */
 static wf_row_t     *rows;              /* a ring of height + 1 rows: those drawn, and the one being written */
 static uint16_t      newest;            /* the last row written: the DSP thread writes the next, then moves this on */
 
@@ -191,14 +190,6 @@ static wf_row_t *row_from(uint16_t top, int32_t age) {
 
 /* ---- Rows from the DSP thread ---- */
 
-/* A part out of the row's band (tuned away from it) shows the row's own noise, its
- * values at scattered places capped where signals start, not black */
-static inline uint8_t noise_at(const wf_row_t *row, size_t i) {
-    uint8_t v = row->values[DATA_AT + (i * 2654435761u + (uintptr_t) row) % WATERFALL_NFFT];
-
-    return v < row->floor ? v : row->floor;
-}
-
 /* Where hz is in keep_db, bins from keep_anchor */
 static double keep_pos(uint32_t hz) {
     return ((double) hz - keep_anchor) * WATERFALL_NFFT / keep_width;
@@ -257,7 +248,7 @@ static void keep_around(wf_row_t *row, const float *db, float min, float max, bo
         float   v = isnan(a) ? b : isnan(b) ? a : a + (b - a) * (x - i);
 
         if (isnan(v)) {
-            row->values[j] = noise_at(row, j);
+            row->values[j] = 0;
         } else {
             v = (v - min) * scale;
             row->values[j] = v < 0.0f ? 0 : v > 255.0f ? 255 : v;
@@ -295,47 +286,13 @@ void waterfall_data(float *db, uint16_t size, bool tx, uint32_t base_freq, uint3
         fresh = false;
     }
 
-    /* Speed 1 and 2 average 3 and 2 frames into one line (5 and 7.5 lines/s);
-     * 4 and 5 get faster frames from the DSP */
-    static const uint8_t speed_frames[] = {3, 2, 1, 1, 1};
-    static float    acc[WATERFALL_NFFT];
-    static int      acc_n, acc_frames;     /* the frames in the line, and since the line before */
-    static bool     acc_fresh;
-    static uint32_t acc_freq;
-    int             frames = speed_frames[LV_CLAMP(1, param_i_get(cfg_waterfall_speed), 5) - 1];
-    /* Where the frame was taken: with no frequency from the base (the OEM X6100 base) the GUI's,
-     * else a line averaged frames of several tuning steps. In TX where the frame is drawn centred
-     * then: the key tone over the zoom from the dial with Xiegu's X6100 base from 1.1.9 on
-     * (cfg/lo_offset.h), not where it receives in CW, so a line holds frames of TX or of receive,
-     * not of both (#191). From the dial in TX, not
-     * from where the base is tuned the IF shift away (radio_center_freq): the frames it receives are
-     * centred there, its TX ones on the dial it transmits on, where the spectrum has its TX trace.
-     * The TX rows were the IF shift off the line, the spectrum's carrier on it (#191) */
-    int32_t         lo = tx ? if_shift + tx_lo_offset : mode_lo_offset;     /* Hz from radio_center_freq */
-    uint32_t        at = base_freq ? base_freq : radio_center_freq + lo;
-
-    if (frames > 1 && size <= WATERFALL_NFFT) {
-        if (acc_n == 0 || at != acc_freq) {
-            /* first frame, or the radio moved: the line again from this frame (one frequency in it) */
-            memcpy(acc, db, size * sizeof(float));
-            acc_n = 1;
-            acc_freq = at;
-            acc_fresh = fresh;
-        } else {
-            liquid_vectorf_add(acc, db, size, acc);
-            acc_n++;
-            acc_fresh &= fresh;
-        }
-        /* a line every `frames` frames, the dial turning or not: restarted at each step, it came only
-         * once the dial rested (#51) */
-        if (++acc_frames < frames) {
-            return;
-        }
-        liquid_vectorf_mulscalar(acc, size, 1.0f / acc_n, acc);
-        db = acc;
-        fresh = acc_fresh;
-        acc_n = acc_frames = 0;
-    }
+    /* Where the frame was taken: with no frequency from the base (the OEM X6100 base) the GUI's.
+     * In TX where the frame is drawn centred then: the key tone over the zoom from the dial with
+     * Xiegu's X6100 base from 1.1.9 on (cfg/lo_offset.h). From the dial in TX, not from where the
+     * base is tuned the IF shift away (radio_center_freq): the frames it receives are centred
+     * there, its TX ones on the dial it transmits on, where the spectrum has its TX trace. The TX
+     * rows were the IF shift off the line, the spectrum's carrier on it (#191) */
+    int32_t  lo = tx ? if_shift + tx_lo_offset : mode_lo_offset;     /* Hz from radio_center_freq */
 
     /* The row is made in the slot after the newest, which is never drawn, and shown once whole.
      * Moved on first, the GUI could draw it half made, a column off, with the sides of the row the
@@ -389,7 +346,7 @@ void waterfall_data(float *db, uint16_t size, bool tx, uint32_t base_freq, uint3
 
 /* Pixels i0..i1-1 (out is indexed by pixel) of a row, for a picture of span Hz centred on
  * center: linear between the row's points, 1/8 of a point steps. Its values: its data, and in
- * Fixed mode around them the last picture; out of them its noise */
+ * Fixed mode around them the last picture; out of them black */
 static void row_pixels(const wf_row_t *row, uint32_t center, uint32_t span, size_t i0, size_t i1, uint8_t *out) {
     if (!row->width) {
         memset(out + i0, 0, i1 - i0);       /* not written yet */
@@ -409,11 +366,13 @@ static void row_pixels(const wf_row_t *row, uint32_t center, uint32_t span, size
     for (size_t i = i0; i < i1; i++) {
         int32_t  hz = center + (span * i + half) / WIDTH - half;
         int32_t  d = hz - grid_lo;
-        uint32_t pos = d < 0 ? 0 : (uint32_t) d * (WATERFALL_NFFT << 3) / row->width;
+        /* 64-bit: at a 256 kHz span the product runs past 2^31, and the right half of the picture
+         * went black (d * 8192 overflowed int32_t for d over ~262 kHz) */
+        uint32_t pos = d < 0 ? 0 : (uint32_t)((int64_t) d * (WATERFALL_NFFT << 3) / row->width);
         uint32_t k = pos >> 3;
 
         if (apart || d < 0 || k < first || k + 2 >= end) {
-            out[i] = noise_at(row, i);
+            out[i] = 0;
         } else {
             int16_t a = row->values[k], b = row->values[k + 1];
 
@@ -448,13 +407,18 @@ static inline uint32_t wf_pixel(uint8_t v, int x, const wf_row_t *row) {
 
 /* Pixels i0..i1-1 of a landscape row (age 0 the newest) into portrait column age
  * of wfp, at the image's centre */
-static void direct_column(int32_t age, uint32_t span, size_t i0, size_t i1) {
+static void direct_column(uint16_t top, int32_t age, uint32_t span, size_t i0, size_t i1) {
     uint8_t         px[WIDTH];
-    const wf_row_t *row = row_at(age);
+    const wf_row_t *row = row_from(top, age);
+    int32_t         base = (wfp_head + age * row_px) % height;
 
     row_pixels(row, wfp_center, span, i0, i1, px);
     for (size_t i = i0; i < i1; i++) {
-        wfp[(WIDTH - 1 - i) * height + (wfp_head + age) % height] = wf_pixel(px[i], i + dither_x, row) | 0xff000000;
+        uint32_t c = wf_pixel(px[i], i + dither_x, row) | 0xff000000;
+
+        for (int32_t k = 0; k < row_px; k++) {
+            wfp[(WIDTH - 1 - i) * height + (base + k) % height] = c;
+        }
     }
 }
 
@@ -492,6 +456,7 @@ static bool shown(lv_obj_t *o) {
 static void direct_redraw(int new_row) {
     uint32_t    bandwidth = shown_span();
     lv_area_t   a;
+    int32_t     lines     = height / row_px;     /* lines the picture shows */
 
     if (!shown(obj) || !backlight_seen()) {
         wfp_full = true;            /* not up to date when shown again (the screen dark, the screensaver over it) */
@@ -502,7 +467,12 @@ static void direct_redraw(int new_row) {
      * kept the GUI thread busy while tuning). Moves under a pixel wait. Rows
      * that piled up while the thread was busy scroll in the same way: a full
      * redraw for them made it slower still, and more rows piled up. */
-    bool    full = wfp_full || new_row >= height || wfp_bw != bandwidth;
+    /* The rows of one moment, as image_redraw() takes them: the DSP thread may write a row after
+     * refresh_waterfall() counted the new ones, and taken again at each column that row went in
+     * at the top over the one counted, which was never shown, and was shown twice after the next
+     * refresh — missing horizontal lines at the high line rates */
+    uint16_t top = __atomic_load_n(&newest, __ATOMIC_ACQUIRE);
+    bool    full = wfp_full || new_row >= lines || wfp_bw != bandwidth;
     int32_t px   = 0;
 
     if (!full && wfp_center != wf_center_freq) {
@@ -512,17 +482,17 @@ static void direct_redraw(int new_row) {
     if (full) {
         wfp_center = wf_center_freq;
         wfp_bw = bandwidth;
-        for (int32_t col = 0; col < height; col++) {
-            direct_column(col, bandwidth, 0, WIDTH);
+        for (int32_t col = 0; col < lines; col++) {
+            direct_column(top, col, bandwidth, 0, WIDTH);
         }
         wfp_full = false;
     } else if (px || new_row) {
         /* The new rows first, at the old centre; then the slide moves them with the rest */
         if (new_row) {
             /* The ring turns: nothing moves (a memmove of the whole image per row before) */
-            wfp_head = (wfp_head - new_row + height) % height;
+            wfp_head = ((wfp_head - new_row * row_px) % height + height) % height;
             for (int32_t col = 0; col < new_row; col++) {
-                direct_column(col, bandwidth, 0, WIDTH);
+                direct_column(top, col, bandwidth, 0, WIDTH);
             }
         }
         if (px) {
@@ -540,8 +510,8 @@ static void direct_redraw(int new_row) {
                 i0 = 0;
                 i1 = -px;
             }
-            for (int32_t col = 0; col < height; col++) {
-                direct_column(col, bandwidth, i0, i1);
+            for (int32_t col = 0; col < lines; col++) {
+                direct_column(top, col, bandwidth, i0, i1);
             }
         }
     } else {
@@ -566,10 +536,9 @@ static void direct_redraw(int new_row) {
  *
  * Drawn front to back with a horizon per column (the floating horizon of the old surface plots): a
  * trace shows only where it rises above all those in front of it, down to its own foot. The noise
- * stays as a low smooth base (each row's floor, its 75th percentile, at Floor's height; wf3d_shape()),
- * the signals standing up out of it, over a black floor with a grid, a back wall and side walls of
- * the level scale, and lines from the frequency scale's reference frequencies to the vanishing point,
- * labelled at the front.
+ * floor is cut away (each row's floor, its 75th percentile, and Floor levels above it): only signals
+ * stand up, over a black floor with a grid, a back wall and side walls of the level scale, and lines
+ * from the frequency scale's reference frequencies to the vanishing point, labelled at the front.
  * Each pixel has the colour of its height on the strength scale (3D colours), the ridges lighter
  * with their top pixel antialiased, the back darker. The newest trace is drawn over it all as an
  * antialiased line of its own colour, along the front edge where there is nothing, and its peaks
@@ -588,23 +557,10 @@ static void direct_redraw(int new_row) {
 #define D3_FAST_MS  100     /* rows at least this often (10 a second) are smooth as they are: no glide pictures between
                              * them, a picture a row (about half the pictures at the default waterfall speed) */
 #define D3_PHASE_Q  16      /* a glide picture is drawn when the phase moved to another 1/16 of a row, or a row came */
-#define D3_FADE(t)  (1.0f - 0.8f * (t))  /* the grid's opacity at depth t (0 front, 1 back): fading into the distance */
-#define D3_GLOW_PX  2       /* the newest trace's glow: px each side of its line */
-#define D3_GLOW_OP  0.40f   /* its opacity */
-#define D3_TINT     180     /* the signals' bodies over the panel, of 255: a little see-through */
-#define D3_RIBBON   3       /* px under a noise column's top: the base a mesh of ribbons */
 #define D3_CACHE    72      /* rows whose levels are kept (every D3_STEP-th: up to 64 traces and a few) */
 
 enum { D3_STRENGTH, D3_WATERFALL, D3_BLUE };    /* Settings, 3D colours */
-enum { D3_NONE, D3_NOISE, D3_SIGNAL };          /* an 8 px block of a trace (d3_shape()) */
 
-/* Heights at or below this are the noise base (d3_quiet()), drawn as a mesh of thin ribbons */
-static inline int32_t d3_quiet(int32_t base) {
-    return base ? base + 4 : 0;
-}
-
-
-static uint32_t     d3_panel;               /* the 3D's panel colour, the picture being drawn */
 static int32_t      d3_vanish = WIDTH / 2;  /* the vanishing point, x: the VFO line (update_middle_line()) */
 static uint32_t     d3_ramp[256];
 static int32_t      d3_ramp_of = -1;        /* the 3D colours d3_ramp was made for */
@@ -627,19 +583,16 @@ static struct {
     uint32_t num;           /* the row's number; 0: none */
     int32_t  center;        /* the view they are of */
     uint32_t span;
-    int32_t  base;          /* the noise base's height they are of (3D floor) */
-    int32_t  scale;         /* their height a level above the floor, in 1/256 (d3_scale()) */
-    uint8_t  lv[WIDTH];     /* heights (wf3d_shape()); 0: nothing */
-    uint8_t  blk[WIDTH / 8 + 1];    /* by 8 px block: D3_NONE, D3_NOISE or D3_SIGNAL (d3_shape()) */
+    int32_t  cut;           /* the floor cut they are above */
+    int32_t  scale;         /* their height a level above it, in 1/256 (d3_scale()) */
+    uint8_t  lv[WIDTH];     /* above the cut, to the whole scale; 0: the floor */
+    uint8_t  blk[WIDTH / 8 + 1];    /* an 8 px block has something above the floor (or its next pixel has) */
 } d3_cache[D3_CACHE];
 
 /* What the last picture drew over the background in the buffer, by column (lo > hi: nothing): the next one puts
  * back only that from the background, not all of it (its copy was a third of a picture) */
 static int16_t      d3_dirty_lo[WIDTH], d3_dirty_hi[WIDTH];
 static uint32_t    *d3_drawn_buf;           /* the buffer they are of; NULL: not known (2D drew in it) */
-static uint32_t    *d3_drawn_base;          /* the whole buffer the 3D is drawn in (d3_render()): its background's
-                                             * offset in d3_bg is the 3D's in it */
-static lv_coord_t   d3_strip;               /* the close-up's strip over the 3D, px (closeup_height()) */
 /* Column x drawn from lo to hi over the background */
 static inline void d3_dirty(int32_t x, int32_t lo, int32_t hi) {
     if (lo < d3_dirty_lo[x]) d3_dirty_lo[x] = lo;
@@ -651,7 +604,7 @@ static inline void d3_dirty(int32_t x, int32_t lo, int32_t hi) {
  * (its antialiased lines, at every picture, were most of the work) */
 static uint32_t    *d3_bg;
 static struct {
-    int32_t  h, stride, hv, cx, tilt, n_refs, ref_x[MAX_D3_REFS];
+    int32_t  h, hv, cx, tilt, n_refs, ref_x[MAX_D3_REFS];
     uint32_t panel;
     bool     portrait, mono;
 } d3_bg_of;
@@ -663,8 +616,6 @@ typedef struct {
     int32_t  center;        /* the frequency at the centre of the picture (wf_center_freq) */
     uint32_t span;          /* the span it shows (shown_span()) */
     int32_t  cx;            /* the vanishing point (d3_vanish) */
-    int32_t  strip;         /* the close-up's strip over the 3D, px (d3_strip): the 3D drawn under it */
-    bool     fresh;         /* the strip painted whole when shown (the buffer drawn over: 2D, new) */
     float    phase;         /* out: the phase it was drawn at (d3_phase()) */
     uint32_t num;           /* out: the number of its newest row */
 } d3_pic_t;
@@ -678,6 +629,11 @@ static int32_t d3_front(int32_t h) {
 /* Not under the Amber Trey display (lcd_panel.c), which covers the waterfall: there the 2D one, as before */
 static bool d3_on(void) {
     return param_i_get(cfg_wf_3d) && !theme_amber;
+}
+
+/* Public: screen_main.c places the band plan strip by the view */
+bool waterfall_view_3d(void) {
+    return d3_on();
 }
 
 /* The colours by height and the newest trace's */
@@ -728,15 +684,14 @@ static inline uint32_t d3_blend(uint32_t dst, uint32_t src, uint32_t a) {
 }
 
 typedef struct {
-    uint32_t *buf;          /* the 3D's first pixel: under the close-up's strip, if any */
+    uint32_t *buf;
     bool      portrait;     /* as wfp: landscape x at row WIDTH - 1 - x, y at its column; else the LVGL image */
-    int32_t   h;            /* the 3D's height */
+    int32_t   h;
     bool      mono;         /* 1bit: no partial pixels, the lines dotted */
-    int32_t   stride;       /* portrait: pixels from one column to the next (the whole area's height) */
 } d3_target_t;
 
 static inline uint32_t *d3_at(const d3_target_t *o, int32_t x, int32_t y) {
-    return o->portrait ? &o->buf[(WIDTH - 1 - x) * o->stride + y] : &o->buf[y * WIDTH + x];
+    return o->portrait ? &o->buf[(WIDTH - 1 - x) * o->h + y] : &o->buf[y * WIDTH + x];
 }
 
 /* A pixel at coverage a (0..1) */
@@ -754,9 +709,7 @@ static inline void d3_px(const d3_target_t *o, int32_t x, int32_t y, uint32_t c,
 }
 
 /* An antialiased line (Wu's), at opacity op; 1bit: every other pixel of whole ones */
-/* A line from opacity op0 at (x0, y0) to op1 at (x1, y1): the floor's lines fade into the distance */
-static void d3_line_fade(const d3_target_t *o, float x0, float y0, float x1, float y1, uint32_t c, float op0,
-                         float op1) {
+static void d3_line(const d3_target_t *o, float x0, float y0, float x1, float y1, uint32_t c, float op) {
     bool  steep = fabsf(y1 - y0) > fabsf(x1 - x0);
     float t;
 
@@ -767,15 +720,12 @@ static void d3_line_fade(const d3_target_t *o, float x0, float y0, float x1, flo
     if (x0 > x1) {
         t = x0; x0 = x1; x1 = t;
         t = y0; y0 = y1; y1 = t;
-        t = op0; op0 = op1; op1 = t;
     }
     float dx = x1 - x0;
     float g = dx == 0.0f ? 0.0f : (y1 - y0) / dx;
     float y = y0 + g * (roundf(x0) - x0);
-    float dop = dx == 0.0f ? 0.0f : (op1 - op0) / dx;
-    float op = op0 + dop * (roundf(x0) - x0);
 
-    for (int32_t x = roundf(x0); x <= roundf(x1); x++, y += g, op += dop) {
+    for (int32_t x = roundf(x0); x <= roundf(x1); x++, y += g) {
         int32_t yi = floorf(y);
         float   f = y - yi;
 
@@ -792,10 +742,6 @@ static void d3_line_fade(const d3_target_t *o, float x0, float y0, float x1, flo
             d3_px(o, x, yi + 1, c, f * op);
         }
     }
-}
-
-static void d3_line(const d3_target_t *o, float x0, float y0, float x1, float y1, uint32_t c, float op) {
-    d3_line_fade(o, x0, y0, x1, y1, c, op, op);
 }
 
 /* Column x of a line from the column before: from ya (the column before) to yb, th px thick, its ends
@@ -851,13 +797,13 @@ static void d3_grid(const d3_target_t *o, const d3_scene_t *sc, const int32_t *r
         float s, f;
 
         d3_place(sc, k / 4.0f, &s, &f);
-        d3_line(o, d3_x(sc, 0, s), f, d3_x(sc, WIDTH - 1, s), f, grid, (k == 0 ? 0.9f : 0.6f) * D3_FADE(k / 4.0f));
+        d3_line(o, d3_x(sc, 0, s), f, d3_x(sc, WIDTH - 1, s), f, grid, k == 0 ? 0.9f : 0.6f);
     }
-    /* Along it: the floor's sides and the reference frequencies, fading towards the back */
-    d3_line_fade(o, 0, f0, l0, f1, grid, 0.8f, 0.8f * D3_FADE(1));
-    d3_line_fade(o, WIDTH - 1, f0, r0, f1, grid, 0.8f, 0.8f * D3_FADE(1));
+    /* Along it: the floor's sides and the reference frequencies */
+    d3_line(o, 0, f0, l0, f1, grid, 0.8f);
+    d3_line(o, WIDTH - 1, f0, r0, f1, grid, 0.8f);
     for (int i = 0; i < n_refs; i++) {
-        d3_line_fade(o, ref_x[i], f0, d3_x(sc, ref_x[i], s1), f1, grid, 0.7f, 0.7f * D3_FADE(1));
+        d3_line(o, ref_x[i], f0, d3_x(sc, ref_x[i], s1), f1, grid, 0.7f);
     }
     /* The back wall and the side walls: the level scale at quarters, the wall's edges */
     float top_b = f1 - sc->amp * s1;
@@ -865,19 +811,18 @@ static void d3_grid(const d3_target_t *o, const d3_scene_t *sc, const int32_t *r
     for (int k = 1; k <= 4; k++) {
         float yb = f1 - sc->amp * s1 * k / 4.0f, yf = f0 - sc->amp * k / 4.0f;
 
-        d3_line(o, l0, yb, r0, yb, wall, 0.8f * D3_FADE(1));
-        d3_line_fade(o, 0, yf, l0, yb, wall, 0.5f, 0.5f * D3_FADE(1));
-        d3_line_fade(o, WIDTH - 1, yf, r0, yb, wall, 0.5f, 0.5f * D3_FADE(1));
+        d3_line(o, l0, yb, r0, yb, wall, 0.8f);
+        d3_line(o, 0, yf, l0, yb, wall, 0.5f);
+        d3_line(o, WIDTH - 1, yf, r0, yb, wall, 0.5f);
     }
-    d3_line(o, l0, f1, l0, top_b, wall, 0.9f * D3_FADE(1));
-    d3_line(o, r0, f1, r0, top_b, wall, 0.9f * D3_FADE(1));
+    d3_line(o, l0, f1, l0, top_b, wall, 0.9f);
+    d3_line(o, r0, f1, r0, top_b, wall, 0.9f);
 }
 
 /* One trace: lv (levels by the view's pixel) at depth t, its horizon kept; the top of each column
- * into tops (the newest), NAN where it is not drawn. quiet: the noise base's heights (d3_quiet()), its blocks
- * (D3_NOISE) drawn as thin ribbons; 0: passed over as the empty floor */
+ * into tops (the newest), NAN where it is not drawn */
 static void d3_trace(const d3_target_t *o, const d3_scene_t *sc, const uint8_t *lv, const uint8_t *blk, float t,
-                     const uint32_t *pal, int16_t *horizon, float *tops, int32_t quiet) {
+                     const uint32_t *pal, int16_t *horizon, float *tops) {
     float    s, foot;
 
     d3_place(sc, t, &s, &foot);
@@ -902,8 +847,6 @@ static void d3_trace(const d3_target_t *o, const d3_scene_t *sc, const uint8_t *
     int32_t  step = o->portrait ? 1 : WIDTH;    /* buf from one landscape y to the next */
     uint32_t ink = theme_shape.ink | 0xff000000u, paper = theme_shape.paper | 0xff000000u;
     int32_t  prev = -1;                     /* the top drawn in the column before; -1: none */
-    uint32_t noise_fill = d3_dim(pal[LV_CLAMP(0, quiet / 2, 255)], fog * 3 / 4);   /* the noise ribbons' body */
-    uint8_t  skip = quiet ? D3_NONE : D3_NOISE;     /* the blocks passed over: quiet 0, the noise too */
 
     float    u0 = cx + (x0 - cx) * inv_s;  /* the view's pixel under column x, moved on a column at a time */
 
@@ -913,7 +856,7 @@ static void d3_trace(const d3_target_t *o, const d3_scene_t *sc, const uint8_t *
         int32_t i1 = LV_CLAMP(i0, (int32_t)(u0 + inv_s), WIDTH - 1);
         int32_t v;
 
-        if (blk[i0 >> 3] <= skip && blk[i1 >> 3] <= skip) {
+        if (!blk[i0 >> 3] && !blk[i1 >> 3]) {
             /* Nothing above the floor there (most of a quiet band): on to the column whose pixels reach the next
              * block with something, all of it the floor (a column at a time, that was most of a trace's work) */
             int32_t b = (i1 >> 3) + 1;
@@ -933,39 +876,6 @@ static void d3_trace(const d3_target_t *o, const d3_scene_t *sc, const uint8_t *
             continue;
         }
 
-        if (quiet && !o->mono && blk[i0 >> 3] == D3_NOISE && blk[i1 >> 3] == D3_NOISE) {
-            /* The noise base, most columns of a busy band (a column's whole work there was half a picture): the
-             * nearest pixel, a plain top in the colour of its height and a ribbon D3_RIBBON px deep under it in
-             * the fill's, no joins to the column before (the columns differ by a pixel or two). The floor shows
-             * between the traces' ribbons, a mesh; still a horizon: what is behind stays hidden */
-            v = LV_MAX(lv[i0], lv[i1]);
-            int32_t top = (int32_t)(foot - v * a);
-
-            if (tops) {
-                tops[x] = foot - v * a;
-            }
-            if (top >= horizon[x]) {
-                prev = -1;
-                continue;
-            }
-            top = LV_MAX(0, top);
-            int32_t   bottom = LV_MIN(LV_MIN(horizon[x], bottom_max), top + D3_RIBBON);
-            uint32_t *p = d3_at(o, x, top);
-
-            if (!ridge_have[v]) {
-                ridge_lut[v] = d3_dim(d3_light(pal[v]), fog);
-                ridge_have[v] = 1;
-            }
-            *p = ridge_lut[v];
-            for (int32_t y = top + 1; y < bottom; y++) {
-                p += step;
-                *p = noise_fill;
-            }
-            horizon[x] = top;
-            d3_dirty(x, top, bottom - 1);
-            prev = top + 1;
-            continue;
-        }
         if (i1 > i0 + 1) {
             v = lv[i0];
             for (int32_t i = i0 + 1; i < i1; i++) {
@@ -1005,41 +915,35 @@ static void d3_trace(const d3_target_t *o, const d3_scene_t *sc, const uint8_t *
             ridge = ridge_lut[v];
         }
 
-        uint32_t *p = d3_at(o, x, top);
-
         if (o->mono) {
             r0 = LV_MIN(r0, top);
-            *p = ink;
+            *d3_at(o, x, top) = ink;
         } else {
             d3_px(o, x, top, ridge, 1.0f - (topf - top));
         }
+        uint32_t *p = d3_at(o, x, top);
+
         for (int32_t y = r0; y < top; y++) {     /* up to the column before (its top pixel antialiased) */
             *d3_at(o, x, y) = ridge;
         }
-        int32_t y = top + 1;
-        int32_t ridge_end = LV_MIN(r1 + 1, bottom);
-
-        for (; y < ridge_end; y++) {
+        for (int32_t y = top + 1; y < bottom; y++) {
             p += step;
-            *p = ridge;
-        }
-        if (o->mono) {
-            for (; y < bottom; y++) {
-                p += step;
+            if (y <= r1) {
+                *p = ridge;
+            } else if (o->mono) {
                 *p = paper;
-            }
-        } else if (y < bottom) {
-            int32_t k = foot_px - y;                /* px above the foot, down to 0 at it */
+            } else {
+                int32_t k = foot_px - y;            /* px above the foot */
 
-            while (fill_n <= k) {                   /* the colour of the level at that height */
-                int32_t l = (fill_n + foot_frac) * per_px;
+                if (k < 0) {
+                    k = 0;
+                }
+                while (fill_n <= k) {               /* the colour of the level at that height */
+                    int32_t l = (fill_n + foot_frac) * per_px;
 
-                /* a little see-through: blended over the panel once here, not over each pixel under it */
-                fill_lut[fill_n++] = d3_blend(d3_panel, d3_dim(pal[LV_CLAMP(0, l, 255)], fog * 3 / 4), D3_TINT);
-            }
-            for (; y < bottom; y++, k--) {
-                p += step;
-                *p = fill_lut[k > 0 ? k : 0];
+                    fill_lut[fill_n++] = d3_dim(pal[LV_CLAMP(0, l, 255)], fog * 3 / 4);
+                }
+                *p = fill_lut[k];
             }
         }
         horizon[x] = LV_MIN(r0, top);
@@ -1048,23 +952,18 @@ static void d3_trace(const d3_target_t *o, const d3_scene_t *sc, const uint8_t *
     }
 }
 
-/* A row's trace heights (wf3d_shape()): the view's pixels smoothed, the noise kept as a low base (3D floor: its
- * height, 0 none: the floor cut away as before), the signals above it at their height, a CW signal of a pixel too.
- * blk, by 8 px block (the pixel before a block counts in it too, it reads the block's first between them):
- * D3_NONE nothing to draw, D3_NOISE only the noise base, D3_SIGNAL a signal */
-static void d3_shape(const wf_row_t *row, int32_t center, uint32_t span, int32_t base, int32_t scale, uint8_t *lv,
-                     uint8_t *blk) {
+/* The view's pixels of a row, smoothed 1 4 6 4 1 but never below the pixel itself: the noise a surface, not
+ * grains, and a signal of a pixel or two (CW and FT8 at 50 kHz and wider: 62 Hz and more a pixel) at its own
+ * height; smoothed alone, a recording of real traffic showed them at four tenths of it */
+static void d3_levels(const wf_row_t *row, int32_t center, uint32_t span, uint8_t *lv) {
     uint8_t raw[WIDTH];
-    int32_t quiet = d3_quiet(base);
 
     row_pixels(row, center, span, 0, WIDTH, raw);
-    wf3d_shape(raw, WIDTH, row->floor, base, scale, lv);
-    memset(blk, D3_NONE, WIDTH / 8 + 1);
     for (int32_t i = 0; i < WIDTH; i++) {
-        uint8_t k = !lv[i] ? D3_NONE : lv[i] <= quiet ? D3_NOISE : D3_SIGNAL;
+        int32_t a = raw[LV_MAX(i - 2, 0)], b = raw[LV_MAX(i - 1, 0)], c = raw[i];
+        int32_t d = raw[LV_MIN(i + 1, WIDTH - 1)], e = raw[LV_MIN(i + 2, WIDTH - 1)];
 
-        if (k > blk[i >> 3]) blk[i >> 3] = k;
-        if (i > 0 && k > blk[(i - 1) >> 3]) blk[(i - 1) >> 3] = k;
+        lv[i] = LV_MAX(c, (a + 4 * b + 6 * c + 4 * d + e + 8) >> 4);
     }
 }
 
@@ -1132,22 +1031,40 @@ static int32_t d3_scale(void) {
     return held;
 }
 
-/* A trace's heights and its blocks: kept for the rows of the stack (every D3_STEP-th), worked out for the newest */
-static const uint8_t *d3_levels_of(const wf_row_t *row, int32_t center, uint32_t span, int32_t base, int32_t scale,
+/* Levels to above the floor cut (cut and below: 0, the rest at scale/256 a level, to the whole height), and where
+ * there is something */
+static void d3_cut(uint8_t *lv, int32_t cut, int32_t scale, uint8_t *blk) {
+    memset(blk, 0, WIDTH / 8 + 1);
+    for (int32_t i = 0; i < WIDTH; i++) {
+        int32_t v = lv[i] > cut ? LV_MIN(255, ((lv[i] - cut) * scale) >> 8) : 0;
+
+        lv[i] = v;
+        if (v) {
+            blk[i >> 3] = 1;
+            if (i > 0) blk[(i - 1) >> 3] = 1;   /* the pixel before reads this one between them */
+        }
+    }
+}
+
+/* A trace's levels above the floor and its blocks: kept for the rows of the stack (every D3_STEP-th), worked
+ * out for the newest */
+static const uint8_t *d3_levels_of(const wf_row_t *row, int32_t center, uint32_t span, int32_t cut, int32_t scale,
                                    uint8_t *scratch, uint8_t *scratch_blk, const uint8_t **blk) {
     if (row->num % D3_STEP) {
-        d3_shape(row, center, span, base, scale, scratch, scratch_blk);
+        d3_levels(row, center, span, scratch);
+        d3_cut(scratch, cut, scale, scratch_blk);
         *blk = scratch_blk;
         return scratch;
     }
     typeof(d3_cache[0]) *c = &d3_cache[row->num / D3_STEP % D3_CACHE];
 
-    if (c->num != row->num || c->center != center || c->span != span || c->base != base || c->scale != scale) {
-        d3_shape(row, center, span, base, scale, c->lv, c->blk);
+    if (c->num != row->num || c->center != center || c->span != span || c->cut != cut || c->scale != scale) {
+        d3_levels(row, center, span, c->lv);
+        d3_cut(c->lv, cut, scale, c->blk);
         c->num = row->num;
         c->center = center;
         c->span = span;
-        c->base = base;
+        c->cut = cut;
         c->scale = scale;
     }
     *blk = c->blk;
@@ -1158,7 +1075,7 @@ static const uint8_t *d3_levels_of(const wf_row_t *row, int32_t center, uint32_t
 static void d3_background(const d3_target_t *o, const d3_scene_t *sc, uint32_t bg, int32_t tilt,
                           const int32_t *ref_x, int n_refs) {
     size_t n = (size_t) WIDTH * o->h;
-    bool   same = d3_bg && d3_bg_of.h == o->h && d3_bg_of.stride == o->stride && d3_bg_of.hv == (int32_t) sc->hv &&
+    bool   same = d3_bg && d3_bg_of.h == o->h && d3_bg_of.hv == (int32_t) sc->hv &&
                   d3_bg_of.cx == (int32_t) sc->cx && d3_bg_of.tilt == tilt && d3_bg_of.panel == bg &&
                   d3_bg_of.portrait == o->portrait && d3_bg_of.mono == o->mono &&
                   d3_bg_of.n_refs == n_refs && !memcmp(d3_bg_of.ref_x, ref_x, n_refs * sizeof(int32_t));
@@ -1166,19 +1083,15 @@ static void d3_background(const d3_target_t *o, const d3_scene_t *sc, uint32_t b
     if (!d3_bg) {
         d3_bg = malloc(sizeof(uint32_t) * WIDTH * MAX_HEIGHT);
     }
-    /* The background at the same place in its buffer as the picture in its own (under the close-up's strip) */
-    uint32_t *bgbuf = d3_bg ? d3_bg + (o->buf - d3_drawn_base) : NULL;
-
     if (!same && d3_bg) {
         d3_target_t b = *o;
 
-        b.buf = bgbuf;
-        for (size_t i = 0; i < (size_t) WIDTH * MAX_HEIGHT; i++) {
+        b.buf = d3_bg;
+        for (size_t i = 0; i < n; i++) {
             d3_bg[i] = bg;
         }
         d3_grid(&b, sc, ref_x, n_refs);
         d3_bg_of.h = o->h;
-        d3_bg_of.stride = o->stride;
         d3_bg_of.hv = sc->hv;
         d3_bg_of.cx = sc->cx;
         d3_bg_of.tilt = tilt;
@@ -1197,28 +1110,20 @@ static void d3_background(const d3_target_t *o, const d3_scene_t *sc, uint32_t b
                 continue;
             }
             if (o->portrait) {
-                size_t at = (size_t)(WIDTH - 1 - x) * o->stride + lo;
+                size_t at = (size_t)(WIDTH - 1 - x) * o->h + lo;
 
-                memcpy(o->buf + at, bgbuf + at, (hi - lo + 1) * sizeof(uint32_t));
+                memcpy(o->buf + at, d3_bg + at, (hi - lo + 1) * sizeof(uint32_t));
             } else {
                 for (int32_t y = lo; y <= hi; y++) {
-                    o->buf[y * WIDTH + x] = bgbuf[y * WIDTH + x];
+                    o->buf[y * WIDTH + x] = d3_bg[y * WIDTH + x];
                 }
             }
         }
-    } else if (d3_bg && (!o->portrait || o->stride == o->h)) {
-        memcpy(o->buf, bgbuf, n * sizeof(uint32_t));
-    } else if (d3_bg) {                     /* portrait under the strip: a column at a time */
-        for (int32_t x = 0; x < WIDTH; x++) {
-            size_t at = (size_t) x * o->stride;
-
-            memcpy(o->buf + at, bgbuf + at, o->h * sizeof(uint32_t));
-        }
+    } else if (d3_bg) {
+        memcpy(o->buf, d3_bg, n * sizeof(uint32_t));
     } else {                                /* no memory for it: drawn here */
-        for (int32_t x = 0; x < WIDTH; x++) {
-            for (int32_t y = 0; y < o->h; y++) {
-                *d3_at(o, x, y) = bg;
-            }
+        for (size_t i = 0; i < n; i++) {
+            o->buf[i] = bg;
         }
         d3_grid(o, sc, ref_x, n_refs);
     }
@@ -1230,26 +1135,19 @@ static void d3_background(const d3_target_t *o, const d3_scene_t *sc, uint32_t b
 }
 
 
-/* One picture of pic's view into buf, under the close-up's strip (pic->strip px; the GUI thread paints the strip,
- * closeup_paint()). The GUI thread's, or the 3D thread's while the GUI thread waits for nothing of it (d3_job): what
- * it keeps from one picture to the next (the background, the levels, the peaks, what was drawn) is of the thread
- * that draws */
+/* One picture of pic's view into buf. The GUI thread's, or the 3D thread's while the GUI thread waits for nothing
+ * of it (d3_job): what it keeps from one picture to the next (the background, the levels, the peaks, what was
+ * drawn) is of the thread that draws */
 __attribute__((noinline))
 static void d3_draw(uint32_t *buf, bool portrait, d3_pic_t *pic, const int32_t *ref_x, int n_refs) {
-    /* Under the strip, if any: the 3D's own height, from its first pixel */
-    d3_target_t     o = {buf + (portrait ? pic->strip : pic->strip * WIDTH), portrait, height - pic->strip,
-                         theme_shape.mono, height};
-    int32_t         h = o.h;
-
-    d3_drawn_base = buf;
+    d3_target_t     o = {buf, portrait, height, theme_shape.mono};
+    int32_t         h = height;
     uint32_t        span = pic->span;
     uint32_t        accent;
     const uint32_t *pal = d3_palette(&accent);
     uint32_t        bg = o.mono ? theme_shape.paper | 0xff000000u : TC(panel).full | 0xff000000u;
-
-    d3_panel = bg;
     int32_t         tilt = param_i_get(cfg_wf_3d_tilt);   /* 0 flat on .. 10 seen from above */
-    int32_t         base = param_i_get(cfg_wf_3d_floor) * 2;   /* the noise base, of 255 */
+    int32_t         cut_add = param_i_get(cfg_wf_3d_floor);
     int32_t         scale = d3_scale();
     d3_scene_t      sc;
     int16_t         horizon[WIDTH];         /* the highest pixel drawn in each column: none, the bottom */
@@ -1283,14 +1181,10 @@ static void d3_draw(uint32_t *buf, bool portrait, d3_pic_t *pic, const int32_t *
             continue;
         }
         const uint8_t *blk;
-        const uint8_t *levels = d3_levels_of(row, pic->center, span, base, scale, lv, lv_blk, &blk);
+        const uint8_t *levels = d3_levels_of(row, pic->center, span, LV_MIN(row->floor + cut_add, 254), scale, lv,
+                                             lv_blk, &blk);
 
-        /* The noise base on every other trace by its number (it stays with the trace as it glides back), and on
-         * the newest: a mesh half as dense, half the work of the base (a picture with it on every trace was
-         * twice one without it) */
-        bool mesh = age == 0 || (row->num / D3_STEP) % 2 == 0;
-
-        d3_trace(&o, &sc, levels, blk, t, pal, horizon, age == 0 ? front : NULL, mesh ? d3_quiet(base) : 0);
+        d3_trace(&o, &sc, levels, blk, t, pal, horizon, age == 0 ? front : NULL);
     }
     pic->phase = phase;
     pic->num = newest_row->num;
@@ -1328,32 +1222,9 @@ static void d3_draw(uint32_t *buf, bool portrait, d3_pic_t *pic, const int32_t *
         }
     }
 
-    /* The newest trace over it all: 2 px, antialiased, its columns joined; in colour over a soft glow of its own
-     * colour, so the trace of now stands out of the stack */
+    /* The newest trace over it all: 2 px, antialiased, its columns joined */
     uint32_t lc = o.mono ? theme_shape.ink : accent & 0xffffff;
 
-    if (!o.mono) {
-        uint32_t ga = (uint32_t)(D3_GLOW_OP * 255.0f);
-
-        for (int32_t x = 0; x < WIDTH; x++) {
-            if (isnan(front[x])) {
-                continue;
-            }
-            /* From above the higher of the two tops to under the lower one: plain, a glow needs no antialiasing */
-            float   ya = x > 0 && !isnan(front[x - 1]) ? front[x - 1] : front[x];
-            int32_t y0 = LV_MAX(0, (int32_t) LV_MIN(ya, front[x]) - D3_GLOW_PX);
-            int32_t y1 = LV_MIN(o.h - 1, (int32_t) LV_MAX(ya, front[x]) + 2 + D3_GLOW_PX);   /* the 3D's own */
-
-            for (int32_t y = y0; y <= y1; y++) {
-                uint32_t *p = d3_at(&o, x, y);
-
-                *p = d3_blend(*p, lc, ga);
-            }
-            if (y0 <= y1) {
-                d3_dirty(x, y0, y1);
-            }
-        }
-    }
     for (int32_t x = 0; x < WIDTH; x++) {
         if (isnan(front[x])) {
             continue;
@@ -1432,11 +1303,9 @@ __attribute__((noinline))   /* measurable on its own */
 static void d3_render(uint32_t *buf, bool portrait, d3_pic_t *pic, const int32_t *ref_x, int n_refs) {
     if (portrait || !d3_columns_get()) {    /* (no memory for them: drawn in rows) */
         d3_draw(buf, portrait, pic, ref_x, n_refs);
-        closeup_paint(buf, portrait, height, pic->strip, pic->fresh);
         return;
     }
     d3_draw(d3_columns, true, pic, ref_x, n_refs);
-    closeup_paint(d3_columns, true, height, pic->strip, pic->fresh);
     d3_transpose(buf, d3_columns, height);
 }
 
@@ -1549,10 +1418,7 @@ static void d3_job_show(void) {
     pthread_mutex_lock(&d3_mx);
     d3_drawn_phase = d3_job.pic.phase;
     d3_drawn_num = d3_job.pic.num;
-    d3_pic_t pic = d3_job.pic;
     pthread_mutex_unlock(&d3_mx);
-    /* The close-up's strip over the 3D, here on the GUI thread: the 3D thread leaves those pixels alone */
-    closeup_paint(direct ? wfp : d3_columns, true, height, pic.strip, pic.fresh);
     if (direct) {
 #if USE_DRM
         drm_wf_present_ring(wfp, d3_job_y, height, wfp_head);
@@ -1658,25 +1524,6 @@ static void d3_frames_cb(lv_timer_t *t) {
     }
 }
 
-/* The close-up's strip over the 3D, h px (0 none): the VFO line and the passband start under it (the strip is
- * centred on the passband's middle, at a scale of its own) */
-static void strip_set(lv_coord_t h) {
-    if (h == d3_strip) {
-        return;
-    }
-    d3_wait();                      /* a picture being drawn under the old strip: dropped */
-    d3_strip = h;
-    d3_drawn_buf = NULL;            /* the 3D at another place: from the whole background */
-    lv_obj_set_y(vfo_line, h);
-    vfo_line_points[1].y = height - h;
-    lv_line_set_points(vfo_line, vfo_line_points, 2);
-    lv_obj_set_y(filter_band, h);
-    lv_obj_set_height(filter_band, height - h);
-    if (!h) {
-        closeup_paint(NULL, false, 0, 0, false);    /* its labels away */
-    }
-}
-
 static void d3_redraw(void) {
     int32_t  ref_x[MAX_D3_REFS], ref_hz[MAX_D3_REFS];
     uint32_t since = lv_tick_elaps(d3_last_ms);
@@ -1686,7 +1533,6 @@ static void d3_redraw(void) {
     if (!shown(obj) || walkie_on() || !backlight_seen()) {
         d3_wait();
         d3_drawn_buf = NULL;        /* the plane may have been drawn over: the whole background again */
-        closeup_pause();            /* not seen: no close-up computed */
         return;
     }
     /* Tuning asks at each step of the scroll, 50 a second: the whole picture each time was a third of a core. At
@@ -1718,10 +1564,8 @@ static void d3_redraw(void) {
         }
     }
     __atomic_store_n(&new_rows, 0, __ATOMIC_RELEASE);
-    strip_set(closeup_height(height));     /* (the 3D thread idle here: d3_busy is done with above) */
     wfp_full = true;                /* the waterfall again whole when 3D is switched off: the plane, or the image */
-    d3_pic_t  pic = {.center = wf_center_freq, .span = shown_span(), .cx = d3_vanish, .strip = d3_strip,
-                     .fresh = d3_drawn_buf == NULL};    /* drawn over by the 2D, or new: the strip whole too */
+    d3_pic_t  pic = {.center = wf_center_freq, .span = shown_span(), .cx = d3_vanish};
     lv_area_t a;
 
     lv_obj_get_coords(obj, &a);
@@ -1741,18 +1585,20 @@ static void d3_redraw(void) {
         d3_drawn_phase = pic.phase;
         d3_drawn_num = pic.num;
     }
-    lv_coord_t hv = d3_strip + d3_front(height - d3_strip);
+    lv_coord_t hv = d3_front(height);
 
     d3_labels_update(true, ref_x, ref_hz, n, hv);
 }
 
 /* ---- No planes: LVGL image, scrolled like the DRM path ---- */
 
-/* Pixels i0..i1-1 of landscape row age before top (0 = newest at the top); 1bit: dithered as direct_column() does */
-static void image_paint_line(uint16_t top, int32_t age, uint32_t center, uint32_t span, size_t i0, size_t i1) {
-    lv_color_t     *px = (lv_color_t *) frame->data + (size_t) age * WIDTH;
+/* Pixels i0..i1-1 of the line at picture row y into that row of the image: a line takes row_px
+ * pixels, so the row is divided by it (the destination is the pixel row, not the line's age: the
+ * odd rows of a two-pixel line were never drawn). 1bit: dithered as direct_column() does */
+static void image_paint_line(uint16_t top, int32_t y, uint32_t center, uint32_t span, size_t i0, size_t i1) {
+    lv_color_t     *px = (lv_color_t *) frame->data + (size_t) y * WIDTH;
     uint8_t         c[WIDTH];
-    const wf_row_t *row = row_from(top, age);
+    const wf_row_t *row = row_from(top, y / row_px);
 
     row_pixels(row, center, span, i0, i1, c);
     for (size_t i = i0; i < i1; i++) {
@@ -1777,7 +1623,7 @@ static void image_redraw(int new_row) {
     /* Same idea as direct_redraw(): new lines scroll the bitmap; tuning slides it
      * by whole pixels and only the strip coming in is recomputed. A full rebuild
      * every refresh was the cost on fbdev and the host build. */
-    full = wfp_full || new_row >= height || wfp_bw != span;
+    full = wfp_full || new_row * row_px >= height || wfp_bw != span;
     /* All of it from the rows of one moment, the lines that came in counted from them: the DSP thread may write a row
      * after refresh_waterfall() counted the new ones. Taken again at each line, that row went in at the top over the
      * one counted, which was never shown, and was shown twice after the next refresh; in a slide each line's strip
@@ -1788,7 +1634,11 @@ static void image_redraw(int new_row) {
     }
     wfp_top = top;
     if (!full && wfp_center != wf_center_freq) {
-        px   = ((int64_t) wf_center_freq - wfp_center) * WIDTH / (int64_t) span;
+        /* Rounded, not truncated: the dial moves in steps of a few pixels, and the whole pixels the picture can take
+         * were all the step got. The part of a pixel left over then stayed in wfp_center, and every next step slid the
+         * picture a little less than the scale moved: a pixel's worth of lag built up in one direction, then went in
+         * one jump. Rounded halves it (half a pixel each way) and it no longer builds up */
+        px   = (int32_t) llround((double)((int64_t) wf_center_freq - wfp_center) * WIDTH / (double) span);
         full = LV_ABS(px) >= WIDTH / 2;
     }
     if (full) {
@@ -1801,13 +1651,14 @@ static void image_redraw(int new_row) {
     } else if (px || new_row) {
         if (new_row) {
             lv_color_t *data = (lv_color_t *) frame->data;
+            int32_t     npx  = new_row * row_px;   /* the pixels the new lines take */
 
             /* Newest at the top: scroll older lines down, then paint the new ones */
-            if (new_row < height) {
-                memmove(data + (size_t) new_row * WIDTH, data,
-                        (size_t) (height - new_row) * WIDTH * sizeof(lv_color_t));
+            if (npx < height) {
+                memmove(data + (size_t) npx * WIDTH, data,
+                        (size_t) (height - npx) * WIDTH * sizeof(lv_color_t));
             }
-            for (int32_t y = 0; y < new_row; y++) {
+            for (int32_t y = 0; y < npx; y++) {
                 image_paint_line(top, y, wfp_center, span, 0, WIDTH);
             }
         }
@@ -1923,7 +1774,6 @@ static void refresh_waterfall(void *arg) {
         d3_label_y = -1;
     }
     d3_wait();                      /* a 3D picture still being drawn: dropped */
-    strip_set(closeup_height(height));  /* 0 out of 3D: the DSP stops the close-up */
     d3_drawn_buf = NULL;            /* 2D draws over it: 3D again from the whole background */
     {
         int n = __atomic_exchange_n(&new_rows, 0, __ATOMIC_ACQUIRE);
@@ -2153,13 +2003,16 @@ static void filter_out_move(int32_t x1, int32_t x2) {
 }
 
 static void update_middle_line(void) {
-    /* At the picture's scale: with the zoom of "Line, zoom" off the waterfall shows 100 kHz at any spectrum zoom,
+    /* At the picture's scale: with the zoom of "Line, zoom" off the waterfall shows the whole span at any spectrum zoom,
      * and the band came out that many times too wide, the line that far off the middle */
     line_zoom = shown_zoom();
-    lv_coord_t width = theme_shape.mono ? 3 : line_zoom / 2 + 3;     /* 1bit: the paper halo of vfo_core_cb() */
+    /* The marker's thickness: the same 3 px at every zoom (1bit: the paper halo of vfo_core_cb()).
+     * It used to grow with the picture's zoom (line_zoom / 2 + 3), and at the deepest zoom the line
+     * came out a wide bar that read as the passband, its position on the band lost (#F12) */
+    lv_coord_t width = 3;
     lv_coord_t vfo_x = (if_shift + waterfall_view_shift()) * line_zoom * WIDTH / SPAN_HZ;
 
-    lv_obj_set_pos(vfo_line, vfo_x + width / 2, d3_strip);
+    lv_obj_set_pos(vfo_line, vfo_x + width / 2, 0);
     /* 3D: towards the VFO line, straight through the stack; in Fixed mode the line moves across a still view, and
      * the stack with it at every step: there the view's centre */
     d3_vanish = param_i_get(cfg_wf_mode) ? WIDTH / 2 : LV_CLAMP(0, WIDTH / 2 + vfo_x, WIDTH - 1);
@@ -2172,7 +2025,7 @@ static void update_middle_line(void) {
     lv_coord_t x1 = WIDTH / 2 + vfo_x + from * line_zoom * WIDTH / SPAN_HZ;
     lv_coord_t x2 = WIDTH / 2 + vfo_x + to * line_zoom * WIDTH / SPAN_HZ;
 
-    lv_obj_set_pos(filter_band, x1, d3_strip);
+    lv_obj_set_pos(filter_band, x1, 0);
     lv_obj_set_width(filter_band, LV_MAX(x2 - x1, 1));
     filter_out_move(x1, x1 + LV_MAX(x2 - x1, 1) - 1);
 }
@@ -2203,15 +2056,29 @@ static void vfo_core_cb(lv_event_t *e) {
 }
 
 static void set_line_height(void) {
-    vfo_line_points[1].y = height - d3_strip;
+    vfo_line_points[1].y = height;
     lv_line_set_points(vfo_line, vfo_line_points, 2);
-    lv_obj_set_height(filter_band, height - d3_strip);
 }
 
 /* ---- Settings ---- */
 
 static void on_zoom_changed(Subject *subj, void *user_data) {
-    zoom = subject_i_get((SubjectInt *)subj);
+    uint8_t z   = subject_i_get((SubjectInt *)subj);
+    uint8_t was = shown_zoom();
+
+    zoom = z;
+    /* Any zoom change (Span+/-): the rows kept are of the span before, and at the new one they
+     * came out stretched, so the picture starts empty and fills from the top (the user asked for
+     * it on a zoom in and on a zoom out alike). The slot the DSP thread writes next is left alone
+     * (row_at() never gives it) */
+    if (ready && shown_zoom() != was) {
+        for (int32_t a = 0; a < height; a++) {
+            row_at(a)->width = 0;       /* "not written yet": row_pixels() paints them black */
+        }
+        wfp_full = true;                /* and the whole image from the emptied rows */
+        mini.buf = NULL;
+        scheduler_put_coalesced(refresh_waterfall);
+    }
     update_middle_line();
 }
 
@@ -2349,7 +2216,6 @@ lv_obj_t * waterfall_init(lv_obj_t * parent) {
     subject_subscribe_delayed((Subject *)cfg_wf_3d_tilt, on_view_changed, NULL);
     subject_subscribe_delayed((Subject *)cfg_wf_3d_floor, on_view_changed, NULL);
     subject_subscribe_delayed((Subject *)cfg_wf_3d_peak, on_view_changed, NULL);
-    subject_subscribe_delayed((Subject *)cfg_wf_closeup, on_view_changed, NULL);
     subject_subscribe_delayed((Subject *)cfg_wf_3d_glide, on_view_changed, NULL);
     subject_subscribe_delayed((Subject *)cfg_wf_3d_range, on_view_changed, NULL);
     subject_subscribe_delayed((Subject *)cfg_wf_fixed_jump, on_view_changed, NULL);
@@ -2382,7 +2248,6 @@ static void make_objs(void) {
         lv_obj_move_background(img);
     }
     band_info_init(obj);
-    closeup_init(obj);
 }
 
 /* The ring from was + 1 rows to now + 1: the newest rows that fit kept, oldest first from rows[0], the newest the
@@ -2418,6 +2283,13 @@ void waterfall_set_height(lv_coord_t h) {
     lv_obj_update_layout(obj);
     d3_wait();                      /* a 3D picture being drawn is of the old height, its rows and its image */
     height = lv_obj_get_height(obj);
+    /* The SBC has two pixels a line: a line a pixel tall came out thin, and at its width the
+     * picture scrolled too slowly. The X6100/X6200 keep one, and so does an odd height */
+#ifdef BOARD_RTLSDR
+    row_px = (height & 1) ? 1 : 2;
+#else
+    row_px = 1;
+#endif
 
     if (ready) {
         /* Again (main_screen.c): the same buffers, the waterfall at the new height with the rows it had that fit.

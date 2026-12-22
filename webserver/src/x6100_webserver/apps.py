@@ -596,7 +596,7 @@ def dxcc_table():
 # (settings.FUNNEL_DIR) with the files they load. tailscaled serves them itself, path by path
 # (rootfs/usr/sbin/x6100-tailscale, which lists the same files): no request from the internet reaches this server
 FUNNEL_FILES = ("favicon.ico", "css/base.css", "css/siimple-icons.css", "js/jquery-3.7.1.min.js",
-                "js/radio_link.js", "js/radio_session.js", "img/flags.png")
+                "js/radio_link.js", "js/radio_session.js")
 
 
 FUNNEL_NAME = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+")
@@ -622,7 +622,7 @@ def funnel_render(out_dir, name=""):
     heuristic freshness), past an update too"""
     tmp = out_dir + ".new"
     shutil.rmtree(tmp, ignore_errors=True)
-    for sub in ("css", "js", "img"):
+    for sub in ("css", "js"):
         os.makedirs(os.path.join(tmp, "static", sub), mode=0o755)
     for view in ("panel", "remote"):
         html = bottle.template(view, funnel=True, funnel_host=name if FUNNEL_NAME.fullmatch(name) else "")
@@ -1915,8 +1915,7 @@ def run_field_update():
 
 @app.route('/field')
 def field():
-    """Field Ops' settings are the Setup tab of the Field Ops page now (views/field_setup.html)"""
-    bottle.redirect('/fieldops#setup')
+    return bottle.template('field')
 
 
 def wrl_stored_key():
@@ -6370,5 +6369,3 @@ def get_dmr_map():
 
 # The Bands, Digital modes, Time and Files pages, static files: config_pages.py adds their routes to app
 from . import config_pages   # noqa: E402,F401  (last: it imports app and api_error from here)
-# The Field Operations app (fieldops.py, from OlivLoze's fork): the places around the phone, the map tiles
-from . import fieldops   # noqa: E402,F401

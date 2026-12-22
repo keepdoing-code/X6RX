@@ -21,6 +21,12 @@ extern "C" {
 /* The knob lines over the buttons: made on the main screen (again after a theme change) */
 void knobs_init(lv_obj_t *parent);
 
+/* Repositioned by the band plan strip's place (2D: over the buttons' room) and Hide buttons */
+void knobs_place(void);
+
+/* Where the two lines' top is (screen_main.c lays the cluster spot tags out over it) */
+lv_coord_t knobs_top(void);
+
 /* Whether VOL / MFK change the value (edit) or choose the control */
 void knobs_set_vol_state(bool edit);
 void knobs_set_mfk_state(bool edit);

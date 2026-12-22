@@ -215,7 +215,7 @@ const char *hw_base_ver_str(void) {
  * then, as in receive, and the patched bases say in each packet where they are (#191) */
 uint32_t hw_caps(void) {
     x6100_base_ver_t v    = x6100_control_get_base_ver();
-    uint32_t         caps = HW_CAP_TX_IQ_OFFSET | HW_CAP_CW_PEAK;   /* on every base, Xiegu's too */
+    uint32_t         caps = HW_CAP_TX_IQ_OFFSET;
 
     if (ver_cmp(v, (x6100_base_ver_t){1, 1, 9, 0}) >= 0 || v.rev >= 8) {
         caps |= HW_CAP_ZOOM | HW_CAP_IF_SHIFT;
@@ -436,7 +436,13 @@ bool hw_vfo_set_mode(radio_vfo_t vfo, radio_mode_t mode) {
     return true;
 }
 
+/* The AGC mode most recently set, for rx_demod.cpp's audio ramp */
+static radio_agc_t agc_seen = radio_agc_auto;
+
 void hw_vfo_set_agc(radio_vfo_t vfo, radio_agc_t agc) {
+    /* The button's mode is kept here too: the base runs its own AGC, but rx_demod.cpp's audio
+     * ramp reads hw_agc_mode() — off freezes the ramp on this radio as well */
+    agc_seen = agc;
     x6100_control_vfo_agc_set((x6100_vfo_t)vfo, (x6100_agc_t)agc);
 }
 
@@ -446,6 +452,15 @@ void hw_vfo_set_att(radio_vfo_t vfo, bool on) {
 
 void hw_vfo_set_pre(radio_vfo_t vfo, bool on) {
     x6100_control_vfo_pre_set((x6100_vfo_t)vfo, on ? x6100_pre_on : x6100_pre_off);
+}
+
+radio_agc_t hw_agc_mode(void) {
+    return agc_seen;
+}
+
+/* The base's gain is fixed in its own front end: nothing for the S-meter to take off */
+int32_t hw_rf_gain_db10(void) {
+    return 0;
 }
 
 void hw_poweroff(void) {

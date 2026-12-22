@@ -96,6 +96,10 @@ bool meter_on_battery(void) {
 static int32_t att_db(void) {
 #ifdef BOARD_X6200
     return smeter_att_now(param_i_get(cfg_smeter_att), param_i_get(cfg_smeter_att_bat), atomic_load(&on_battery));
+#elif defined(BOARD_RTLSDR)
+    /* The SBC's ATT is digital, a flat -20 dB off the IQ (hw_rtlsdr.c's ATT_DB10): the spectrum and the
+     * reading fall together, as the Fine gain trim does, so there is no hardware depth to add back */
+    return 0;
 #else
     return param_i_get(cfg_smeter_att);
 #endif
@@ -843,7 +847,14 @@ lv_obj_t *meter_init(lv_obj_t *parent) {
  * (0.60 on one radio, 3 broadcast carriers, 100 to 0): the reading is the same at any RF gain,
  * as PRE and ATT */
 static float meter_cal_db(void) {
+#ifdef BOARD_RTLSDR
+    /* No front end here that the RF gain weakens: the dongle's gain lifts the signal and the
+     * noise alike before the spectrum is read, so the reading does not move with the knob —
+     * the X6100's correction (a step weaker, a step more added) would only fight it */
+    return param_i_get(cfg_smeter_cal);
+#else
     return param_i_get(cfg_smeter_cal) + 0.01f * param_i_get(cfg_smeter_rfg) * (100 - param_i_get(cfg_rfgain));
+#endif
 }
 
 void meter_set_noise(float val) {
@@ -854,6 +865,9 @@ void meter_set_noise(float val) {
      * FLOOR_DB the noise read with ATT on showed as a signal, 15 to 37 dB over the grey */
     if (att_on) level += att_db();
     if (pre_on) level -= param_i_get(cfg_smeter_pre);
+#elif defined(BOARD_RTLSDR)
+    /* The SBC's ATT is digital (the spectrum falls with it) and its PRE the bias tee only, powering the
+     * antenna: neither shifts the floor here */
 #else
     if (att_on) level += FLOOR_DB;
     if (pre_on) level -= FLOOR_DB;
@@ -867,7 +881,10 @@ void meter_update(float db, float beta) {
     if (!isfinite(meter_db) || !isfinite(meter_peak)) meter_db = meter_peak = S1;
 
     if (att_on) db += att_db();
+#ifndef BOARD_RTLSDR
+    /* The SBC's PRE is the bias tee only, no front-end gain to take off the reading */
     if (pre_on) db -= param_i_get(cfg_smeter_pre);
+#endif
     db = LV_CLAMP(S1, db + meter_cal_db(), S9_40);
 
     int64_t ms = get_time();

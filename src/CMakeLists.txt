@@ -4,8 +4,8 @@ add_executable(${PROJECT_NAME})
 
 target_sources(${PROJECT_NAME} PUBLIC
     gui_main.c gui_wake.c ops_room.c perf_hud.c load_meter.c load_stat.c screen_main.c walkie.c gui_styles.c dropdown_fit.c mono.c wf_palettes.c
-    spectrum_view.c radio.c dsp.cpp util.cpp
-    waterfall_view.c wf3d_shape.c closeup_view.c closeup_est.c knob_device.c key_input.c input_caps.c evdev_sync.c mfk_device.c
+    spectrum_view.c radio.c dsp.cpp rx_demod.cpp util.cpp
+    waterfall_view.c knob_device.c key_input.c touch_input.c input_caps.c evdev_sync.c mfk_device.c
     gui_events.c msg_box.c msg_note.c front_keys.c kbd_rollover.c kbd_hyper.c kbd_keymap.c kbd_layout.c kbd_ptt.c
     mic_keys.c clock.c bat_est.c bat_watch.c info_bar.c smeter.c audio_meter.c
     band_names.cpp tx_meters.c
@@ -22,7 +22,7 @@ target_sources(${PROJECT_NAME} PUBLIC
     dialog_jtty.c jtty.c jtty_rx.c jtty_tx.c
     digi_freqs.c
     digi_textlog.c
-    tx_player.c tx_level.c voice_eq.c bt_micgain.c
+    tx_player.c tx_level.c
     swr_guard.c tune_tx.c ext_tune.c
     base_guard.c cpu_power.c
     app_sstv.c
@@ -74,7 +74,7 @@ target_sources(${PROJECT_NAME} PUBLIC
     usb_devices.cpp knob_info.cpp
     wr12.c pa_bias.c
     dialog_wspr.c app_frame.c
-    dialog_field.c field_map.c field_maps.c field_zone.c
+    dialog_field.c field_map.c
     dialog_bands.c
     sun.c prop_map.c conditions.c beacons.c dialog_propagation.c
     scan.c dialog_scan.c band_keep.c
@@ -98,24 +98,35 @@ target_link_libraries(${PROJECT_NAME} PRIVATE ${CMAKE_DL_LIBS})
 # Only this target's sources: LVGL's own and the libraries below do not
 target_compile_options(${PROJECT_NAME} PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/i18n_hook.h)
 
-# The X6200's base firmware screen (tools/base_update), and the start's notice that opens it: built for the X6200 only,
-# never in another radio's GUI
+# The X6200's base firmware screen (tools/base_update): built for the X6200 only, never in another radio's GUI
 if(HW_BACKEND STREQUAL "x6200")
-    target_sources(${PROJECT_NAME} PRIVATE dialog_base_update.c base_notice.c)
+    target_sources(${PROJECT_NAME} PRIVATE dialog_base_update.c)
 endif()
+
+# pkg-config first: the RTL-SDR backend's library is found through it below
+find_package(PkgConfig REQUIRED)
 
 # The radio behind src/hw/hw.h (HW_BACKEND, chosen in the top-level CMakeLists.txt)
 if(HW_BACKEND STREQUAL "x6100")
     target_sources(${PROJECT_NAME} PUBLIC hw/x6100/hw_x6100.c hw/x6100/test_base.c)
     set(HW_LIBS aether_x6100_control)
 elseif(HW_BACKEND STREQUAL "x6200")
-    target_sources(${PROJECT_NAME} PUBLIC hw/x6200/hw_x6200.c hw/x6200/ext_page.c)
+    target_sources(${PROJECT_NAME} PUBLIC hw/x6200/hw_x6200.c)
     set(HW_LIBS aether_x6200_control)
 elseif(HW_BACKEND STREQUAL "stub")
     target_sources(${PROJECT_NAME} PUBLIC hw/stub/hw_stub.c)
     set(HW_LIBS m)
+elseif(HW_BACKEND STREQUAL "rtlsdr")
+    # The RTL-SDR receiver for the SBC build: librtlsdr (the rtl-sdr-blog fork for the V4's HF)
+    target_sources(${PROJECT_NAME} PUBLIC hw/rtlsdr/hw_rtlsdr.c)
+    # The decimation FIR is the receiver's hottest loop: -O3 for it alone (the Cortex-A7 flags
+    # come from the top-level CMakeLists.txt, so GCC vectorises it to NEON vmla.f32; the split
+    # loops around the mask wrap let it). No -ffast-math: src/dsp_math.h needs IEEE rounding.
+    set_source_files_properties(hw/rtlsdr/hw_rtlsdr.c PROPERTIES COMPILE_OPTIONS "-O3")
+    pkg_check_modules(rtlsdr REQUIRED IMPORTED_TARGET librtlsdr)
+    set(HW_LIBS PkgConfig::rtlsdr m)
 else()
-    message(FATAL_ERROR "HW_BACKEND must be x6100, x6200 or stub, not '${HW_BACKEND}'")
+    message(FATAL_ERROR "HW_BACKEND must be x6100, x6200, stub or rtlsdr, not '${HW_BACKEND}'")
 endif()
 
 # Subfolders: some add their sources to the GUI, others build a library
@@ -125,7 +136,9 @@ endforeach()
 
 # ft8_lib headers (buildroot package ft8lib; the host build has them in HOST_DEPS, build-host/deps by default);
 # only for the GUI itself, not the libraries above
-if(NOT HOST_BUILD)
+if(SBC_BUILD)
+    include_directories(/usr/include/ft8lib/)
+elseif(NOT HOST_BUILD)
     include_directories(${CMAKE_SYSROOT}/usr/include/ft8lib/)
 endif()
 
@@ -134,9 +147,8 @@ if(HOST_BUILD)
     target_sources(${PROJECT_NAME} PUBLIC host/host_panel.c)
 endif()
 
-# System libraries: threads with -pthread, the rest through pkg-config
+# System libraries: threads with -pthread, the rest through pkg-config (found above, for the backend)
 set(THREADS_PREFER_PTHREAD_FLAG ON)
-find_package(PkgConfig REQUIRED)
 find_package(Threads REQUIRED)
 # gio-unix-2.0: the sockets BlueZ hands over with a D-Bus call (bt_dev.c, TCI over Bluetooth)
 pkg_check_modules(deps REQUIRED IMPORTED_TARGET
@@ -149,10 +161,20 @@ if(gps_FOUND)
     set(GPS_LIBS PkgConfig::gps)
 endif()
 
+# SpeexDSP for the NR (rx_demod.cpp): optional, the SBC build wants it, a PC builds without
+# (the NR switch only dims). HAVE_SPEEXDSP switches rx_demod.cpp's implementation on
+pkg_check_modules(speexdsp IMPORTED_TARGET speexdsp)
+if(speexdsp_FOUND)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE HAVE_SPEEXDSP=1)
+    set(SPEEXDSP_LIBS PkgConfig::speexdsp)
+else()
+    set(SPEEXDSP_LIBS "")
+endif()
+
 # Link order matters for the static libraries: ours first, then LVGL, the
 # radio backend's library, liquid-dsp and ft8_lib
 target_link_libraries(${PROJECT_NAME} PRIVATE
-    PkgConfig::deps ${GPS_LIBS}
+    PkgConfig::deps ${GPS_LIBS} ${SPEEXDSP_LIBS}
     FT8 QTH CLUSTER FIELD WSPR CW_DECODER JS8 cfg mbe
     Threads::Threads
     lvgl lvgl::drivers

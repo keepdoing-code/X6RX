@@ -253,8 +253,6 @@ msgid ""
 "%s Mode\n"
 "%s"
 msgstr ""
-"%s Mode\n"
-"%s"
 
 #: src/app_sstv.c
 msgid ""
@@ -304,7 +302,7 @@ msgstr ""
 #: src/app_sstv.c
 #, c-format
 msgid "sstv-%Y%m%d-%H%M%S"
-msgstr "sstv-%Y%m%d-%H%M%S"
+msgstr ""
 
 #: src/app_sstv.c
 msgid "No SSTV picture found"
@@ -505,7 +503,7 @@ msgstr "Es kommt in den Text von Antworten und Erneut senden"
 
 #: src/app_sstv_tx.c
 msgid "Reply and Replay: in the last received picture's mode, or in TX Mode's"
-msgstr "Antworten und Wiedergeben: im Modus des zuletzt empfangenen Bildes oder im TX-Modus"
+msgstr ""
 
 #: src/app_sstv_tx.c
 msgid "Set the target callsign first"
@@ -517,7 +515,7 @@ msgstr "Noch keine Sendung zum Wiederholen"
 
 #: src/app_sstv_tx.c
 msgid "0123456789/ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
-msgstr "0123456789/ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+msgstr ""
 
 #: src/app_sstv_tx.c
 msgid "Target callsign"
@@ -525,20 +523,20 @@ msgstr "Ziel-Rufzeichen"
 
 #: src/app_sstv_tx.c
 msgid "REPLY MODE: AS RECEIVED"
-msgstr "ANTWORTMODUS: WIE ERHALTEN"
+msgstr ""
 
 #: src/app_sstv_tx.c
 msgid "REPLY MODE: TX MODE"
-msgstr "ANTWORTMODUS: TX MODUS"
+msgstr ""
 
 #: src/app_sstv_tx.c
 #, c-format
 msgid "REPLY TO %s"
-msgstr "ANTWORT AN %s"
+msgstr ""
 
 #: src/app_sstv_tx.c
 msgid "REPLY TO..."
-msgstr "REPLY AN..."
+msgstr ""
 
 #: src/app_sstv_tx.c
 #, c-format
@@ -551,11 +549,11 @@ msgstr "ERNEUT SENDEN AN..."
 
 #: src/app_sstv_tx.c
 msgid "CALL CQ"
-msgstr "ANRUF CQ"
+msgstr ""
 
 #: src/app_sstv_tx.c
 msgid "TX IMAGE ONLY"
-msgstr "NUR TX Bild"
+msgstr ""
 
 #: src/app_sstv_tx.c
 msgid "REPEAT LAST TX"
@@ -583,7 +581,7 @@ msgstr "PNG-Bilder ablegen in "
 
 #: src/app_sstv_tx.c
 msgid "TX TEXT"
-msgstr "TX TEXT"
+msgstr ""
 
 #: src/app_sstv_tx.c
 msgid "No TX templates found"
@@ -641,7 +639,7 @@ msgstr "Betriebsarten"
 #: src/apps_menu.c src/button_bar.cpp src/knob_info.cpp src/screen_main.c
 #: src/settings_window.cpp
 msgid "Cluster"
-msgstr "Cluster"
+msgstr ""
 
 #: src/apps_menu.c
 msgid "DX spots"
@@ -661,11 +659,11 @@ msgstr "Bandaktivität"
 
 #: src/apps_menu.c src/screen_main.c
 msgid "Propagation"
-msgstr "Ausbreitung"
+msgstr ""
 
 #: src/apps_menu.c
 msgid "Conditions, beacons"
-msgstr "Bedingungen, Beacons"
+msgstr ""
 
 #: src/apps_menu.c src/button_bar.cpp src/dialog_cb.c src/dialog_scan.c
 #: src/screen_main.c src/wefax_window.c
@@ -678,11 +676,11 @@ msgstr "Speicherkanäle"
 
 #: src/apps_menu.c src/button_bar.cpp src/screen_main.c
 msgid "Scanner"
-msgstr "Scanner"
+msgstr ""
 
 #: src/apps_menu.c
 msgid "Stops on activity"
-msgstr "Unterbrechungen der Aktivität"
+msgstr ""
 
 #: src/apps_menu.c src/screen_main.c
 msgid "SWR Scan"
@@ -718,15 +716,15 @@ msgstr "CW beim Tippen"
 
 #: src/apps_menu.c src/button_bar.cpp src/screen_main.c src/winlink_mail.c
 msgid "Mail"
-msgstr "Mail"
+msgstr ""
 
 #: src/apps_menu.c
 msgid "Winlink, no phone"
-msgstr "Winlink, kein Fonie "
+msgstr ""
 
 #: src/apps_menu.c
 msgid "GPS / Clock"
-msgstr "GPS / Uhr"
+msgstr ""
 
 #: src/apps_menu.c
 msgid "Position, time"
@@ -742,7 +740,7 @@ msgstr "Bildschirm und Audio"
 
 #: src/apps_menu.c src/settings_window.cpp
 msgid "Walkie"
-msgstr "Walkie"
+msgstr ""
 
 #: src/apps_menu.c
 msgid "Portrait screen"
@@ -758,31 +756,31 @@ msgstr "Birdies finden, Antenne ab"
 
 #: src/apps_menu.c
 msgid "Web radio"
-msgstr "Web Radio"
+msgstr ""
 
 #: src/apps_menu.c
 msgid "Internet stations"
-msgstr "Internet Station"
+msgstr ""
 
 #: src/apps_menu.c src/button_bar.cpp src/screen_main.c src/zello.c
 msgid "Zello"
-msgstr "Zello"
+msgstr ""
 
 #: src/apps_menu.c
 msgid "Internet voice"
-msgstr "Internet Sprache"
+msgstr ""
 
 #: src/apps_menu.c src/button_bar.cpp src/screen_main.c
 msgid "SVXConnect"
-msgstr "SVXConnect"
+msgstr ""
 
 #: src/apps_menu.c
 msgid "Reflector talkgroups"
-msgstr "Reflektor Sprechgruppen"
+msgstr ""
 
 #: src/apps_menu.c
 msgid "Talkgroups, listen only"
-msgstr "Sprechgruppen, nur zuhören"
+msgstr ""
 
 #: src/apps_menu.c src/button_bar.cpp src/screen_main.c
 msgid "Flights"
@@ -790,7 +788,7 @@ msgstr "Flüge"
 
 #: src/apps_menu.c
 msgid "Aircraft around"
-msgstr "Flugzeuge in der Umgebung"
+msgstr ""
 
 #: src/apps_menu.c src/screen_main.c
 msgid "HF Air Band"
@@ -798,11 +796,11 @@ msgstr "KW-Flugfunk"
 
 #: src/apps_menu.c
 msgid "Oceanic routes, VOLMET"
-msgstr "Seerouten, VOLMET"
+msgstr ""
 
 #: src/apps_menu.c
 msgid "27 MHz channels"
-msgstr "27 MHz Kanäle"
+msgstr ""
 
 #: src/apps_menu.c src/button_bar.cpp src/rtty_tx.c src/screen_main.c
 msgid "Weather"
@@ -810,7 +808,7 @@ msgstr "Wetter"
 
 #: src/apps_menu.c
 msgid "Forecast, warnings"
-msgstr "Vorhersagen, Warnungen"
+msgstr ""
 
 #: src/apps_menu.c src/button_bar.cpp src/js8_window.c src/screen_main.c
 #: src/settings_window.cpp
@@ -823,7 +821,7 @@ msgstr "Alle Einstellungen"
 
 #: src/apps_menu.c
 msgid "APPS"
-msgstr "APPS"
+msgstr ""
 
 #: src/apps_menu.c
 msgid "MFK: choose - press: open - APP or ESC: close"
@@ -831,51 +829,51 @@ msgstr "MFK: wählen - drücken: öffnen - APP oder ESC: schließen"
 
 #: src/audio.c
 msgid "X6100 GUI Play"
-msgstr "X6100 GUI Wiedergabe"
+msgstr ""
 
 #: src/audio.c
 msgid "X6100 GUI Capture"
-msgstr "X6100 GUI Aufnahme"
+msgstr ""
 
 #: src/audio.c
 msgid "X6100 GUI Network voice"
-msgstr "X6100 GUI Netzwerk Sprachübertragung"
+msgstr ""
 
 #: src/audio.c
 msgid "X6100 GUI Headset mic"
-msgstr "X6100 GUI Headset-Mikrofon "
+msgstr ""
 
 #: src/audio.c
 msgid "X6100 GUI Local"
-msgstr "X6100 GUI lokal"
+msgstr ""
 
 #: src/audio.c
 msgid "X6100 GUI Station"
-msgstr "X6100 GUI Station"
+msgstr ""
 
 #: src/audio.c
 msgid "X6100 GUI Zello"
-msgstr "X6100 GUI Zello"
+msgstr ""
 
 #: src/audio.c
 msgid "X6100 GUI SVXConnect"
-msgstr "X6100 GUI SVXConnect"
+msgstr ""
 
 #: src/audio.c
 msgid "X6100 GUI Speech"
-msgstr "X6100 GUI Sprachausgabe"
+msgstr ""
 
 #: src/audio.c
 msgid "X6100 GUI Monitor"
-msgstr "X6100 GUI Monitor"
+msgstr ""
 
 #: src/band_plan.c
 msgid "ALL MODES / SSB"
-msgstr "ALL MODES / SSB"
+msgstr ""
 
 #: src/band_plan.c
 msgid "NOT YOUR CLASS"
-msgstr "NICHT DEINE KLASSE"
+msgstr ""
 
 #: src/band_plan.c
 msgid "Region 1"
@@ -891,19 +889,19 @@ msgstr "Region 3"
 
 #: src/band_plan.c
 msgid "US Extra"
-msgstr "US Extra"
+msgstr ""
 
 #: src/band_plan.c
 msgid "US Advanced"
-msgstr "US Advanced"
+msgstr ""
 
 #: src/band_plan.c
 msgid "US General"
-msgstr "US General"
+msgstr ""
 
 #: src/band_plan.c
 msgid "US Technician"
-msgstr "US Technician"
+msgstr ""
 
 #: src/birdie.c
 #, c-format
@@ -931,21 +929,21 @@ msgstr "%s: %d gefunden, %d insgesamt bekannt, gespeichert."
 
 #: src/broadcast_db.c
 msgid "AAAAAAACeEEEieIIDNnOOOO?OoUoUYTsaaaaaaaceeeeiiiidnooooo?ouuuuy?y"
-msgstr "AAAAAAACeEEEieIIDNnOOOO?OoUoUYTsaaaaaaaceeeeiiiidnooooo?ouuuuy?y"
+msgstr ""
 
 #: src/bt_dev.c
 #, c-format
 msgid "%s/dev_%.17s"
-msgstr "%s/dev_%.17s"
+msgstr ""
 
 #: src/bt_dev.c
 #, c-format
 msgid "D-Bus: %s"
-msgstr "D-Bus: %s"
+msgstr ""
 
 #: src/bt_dev.c
 msgid "btcat-ctl discoverable on failed"
-msgstr "btcat-ctl bei Fehler auffindbar"
+msgstr ""
 
 #: src/bt_dev.c
 msgid "pairing open"
@@ -959,7 +957,7 @@ msgstr "Tastatur %s"
 #: src/bt_dev.c
 #, c-format
 msgid "adapter: %s"
-msgstr "Adapter: %s"
+msgstr ""
 
 #: src/bt_dev.c
 msgid "Discoverable"
@@ -975,7 +973,7 @@ msgstr "Kopplung geschlossen: versteckt, nicht koppelbar"
 
 #: src/bt_dev.c
 msgid "Connect: ok"
-msgstr "Verbunden: ok"
+msgstr ""
 
 #: src/bt_dev.c
 msgid "FAILED"
@@ -984,17 +982,17 @@ msgstr "FEHLGESCHLAGEN"
 #: src/bt_dev.c
 #, c-format
 msgid "found after %d s"
-msgstr "gefunden nach %d s"
+msgstr ""
 
 #: src/bt_dev.c
 #, c-format
 msgid "discovery (LE) %s, waiting up to %d s"
-msgstr "Erkennung (LE) %s, Wartezeit bis zu %d s"
+msgstr ""
 
 #: src/bt_dev.c
 #, c-format
 msgid "keyboard: old pairing %s forgotten: %s"
-msgstr "Tastatur: alte Kopplung %s vergessen: %s"
+msgstr ""
 
 #: src/bt_dev.c
 msgid "keyboard: classic, paired where Scan found it"
@@ -1007,7 +1005,7 @@ msgstr "Kopplungstaste der Tastatur drücken"
 #: src/bt_dev.c
 #, c-format
 msgid "keyboard: waiting for \"%s\" to advertise again"
-msgstr "Tastatur: Warten, dass \"%s\" erneut eine Anzeige sendet"
+msgstr ""
 
 #: src/bt_dev.c
 msgid "result: keyboard not found"
@@ -1057,7 +1055,7 @@ msgstr "Vertrauenswürdig"
 
 #: src/bt_dev.c
 msgid "btaudio-ctl save failed"
-msgstr "btaudio-ctl speichern fehlgeschlagen"
+msgstr ""
 
 #: src/bt_dev.c
 msgid "result: connect failed"
@@ -1083,12 +1081,12 @@ msgstr "Verbindung fehlgeschlagen"
 #: src/bt_dev.c
 #, c-format
 msgid "RemoveDevice: %s"
-msgstr "Entfernung Gerät: %s"
+msgstr ""
 
 #: src/bt_dev.c
 #, c-format
 msgid "%s failed"
-msgstr "%s fehlgeschlagen"
+msgstr ""
 
 #: src/bt_dev.c
 msgid "scanning 16 s..."
@@ -1097,70 +1095,70 @@ msgstr "suche 16 s..."
 #: src/bt_dev.c
 #, c-format
 msgid "agent: %s %s"
-msgstr "Agent: %s %s"
+msgstr ""
 
 #: src/bt_dev.c
 #, c-format
 msgid "agent: refused %s, pairing is closed"
-msgstr "Agent: %s abgelehnt, Kopplung ist geschlossen"
+msgstr ""
 
 #: src/bt_dev.c
 #, c-format
 msgid "agent: PIN %s for the keyboard"
-msgstr "Agent: PIN %s für die Tastatur"
+msgstr ""
 
 #: src/bt_dev.c
 #, c-format
 msgid "agent: passkey %06u (%u typed)"
-msgstr "Agent: Passwort %06u (%u eingegeben)"
+msgstr ""
 
 #: src/bt_dev.c
 #, c-format
 msgid "agent: registered (%s)"
-msgstr "Agent: registriert (%s)"
+msgstr ""
 
 #: src/bt_dev.c
 #, c-format
 msgid "tci: connection from %s not taken: %s"
-msgstr "tci: Verbindung von %s nicht angenommen: %s"
+msgstr ""
 
 #: src/bt_dev.c
 msgid "no socket"
-msgstr "kein Socket"
+msgstr ""
 
 #: src/bt_dev.c
 #, c-format
 msgid "tci: connection from %s"
-msgstr "tci: Verbindung von %s"
+msgstr ""
 
 #: src/bt_dev.c
 #, c-format
 msgid "tci: %s to be let go"
-msgstr "tci: %s soll entlassen werden"
+msgstr ""
 
 #: src/bt_dev.c
 #, c-format
 msgid "tci: service registered, RFCOMM channel %d"
-msgstr "tci: Dienst registriert, RFCOMM-Kanal %d"
+msgstr ""
 
 #: src/bt_dev.c
 #, c-format
 msgid "tci: service not registered (%s)"
-msgstr "tci: Service nicht registriert (%s)"
+msgstr ""
 
 #: src/bt_dev.c
 #, c-format
 msgid "agent: not started: %s"
-msgstr "Agent: nicht gestartet: %s"
+msgstr ""
 
 #: src/bt_dev.c
 msgid "no D-Bus"
-msgstr "kein D-Bus"
+msgstr ""
 
 #: src/bt_dev.c
 #, c-format
 msgid "tci: no Bluetooth service: %s"
-msgstr "tci: kein Bluetooth Service: %s"
+msgstr ""
 
 #: src/btaudio.cpp
 msgid "mute on"
@@ -5599,7 +5597,7 @@ msgstr ""
 #: src/dialog_olivia.c
 #, c-format
 msgid "#%06x %s: stop TX first#"
-msgstr "#%06x %s: stoppe TX zuerst#"
+msgstr ""
 
 #: src/dialog_olivia.c
 msgid "RX off"
@@ -5611,8 +5609,6 @@ msgid ""
 "LOCK %u%%\n"
 "%+.0f Hz"
 msgstr ""
-"LOCK %u%%\n"
-"%+.0f Hz"
 
 #: src/dialog_olivia.c
 #, c-format
@@ -5620,8 +5616,6 @@ msgid ""
 "Search\n"
 "best %.1f"
 msgstr ""
-"Suche\n"
-"beste %.1f"
 
 #: src/dialog_olivia.c
 #, c-format
@@ -5629,8 +5623,6 @@ msgid ""
 "Mode\n"
 "%s%s"
 msgstr ""
-"Mode\n"
-"%s%s"
 
 #: src/dialog_olivia.c src/dialog_psk.c src/rtty_send.c
 #, c-format
@@ -5638,18 +5630,16 @@ msgid ""
 "RST snt\n"
 "%s"
 msgstr ""
-"RST snt\n"
-"%s"
 
 #: src/dialog_olivia.c
 #, c-format
 msgid "#%06x %s TX busy#"
-msgstr "#%06x %s TX belegt#"
+msgstr ""
 
 #: src/dialog_olivia.c
 #, c-format
 msgid "%s msg:"
-msgstr "%s Msg:"
+msgstr ""
 
 #: src/dialog_olivia.c
 #, c-format
@@ -5668,22 +5658,22 @@ msgstr "Leerer Platz - halten, um ein Makro zu erstellen"
 #: src/dialog_olivia.c src/dialog_psk.c src/rtty_send.c
 #, c-format
 msgid "#%06x No DX call - set it on page 2#"
-msgstr "#%06x Kein DX-Anruf – auf Seite 2 einstellen#"
+msgstr ""
 
 #: src/dialog_olivia.c src/dialog_psk.c src/rtty_send.c
 #, c-format
 msgid "#%06x %s is empty#"
-msgstr "#%06x %s ist leer#"
+msgstr ""
 
 #: src/dialog_olivia.c src/dialog_psk.c src/rtty_send.c
 #, c-format
 msgid "#%06x All %d macro slots are used#"
-msgstr "#%06x Alle %d Makro-Slots sind belegt#"
+msgstr ""
 
 #: src/dialog_olivia.c
 #, c-format
 msgid "#%06x Could not write /mnt/olivia_macros.txt#"
-msgstr "#%06x Kann nicht schreiben /mnt/olivia_macros.txt#"
+msgstr ""
 
 #: src/dialog_olivia.c src/dialog_psk.c src/rtty_send.c
 msgid "Macro text:"
@@ -5727,8 +5717,6 @@ msgid ""
 "Band\n"
 "20m"
 msgstr ""
-"Band\n"
-"20m"
 
 #: src/dialog_propagation.c
 #, c-format
@@ -5800,17 +5788,17 @@ msgstr "N0NBH/hamqsl.com  %d h alt"
 #: src/dialog_propagation.c
 #, c-format
 msgid "BEACONS  %.3f   #%06x %s# %s"
-msgstr "BEACONS  %.3f   #%06x %s# %s"
+msgstr ""
 
 #: src/dialog_propagation.c
 #, c-format
 msgid "#%06x clock?#  "
-msgstr "#%06x Uhr?#  "
+msgstr ""
 
 #: src/dialog_propagation.c
 #, c-format
 msgid "%sSweep %s  %d:%02d"
-msgstr "%sSweep %s  %d:%02d"
+msgstr ""
 
 #: src/dialog_propagation.c
 #, c-format
@@ -5844,8 +5832,6 @@ msgid ""
 "Band\n"
 "%s"
 msgstr ""
-"Band\n"
-"%s"
 
 #: src/dialog_psk.c
 #, c-format
@@ -5853,8 +5839,6 @@ msgid ""
 "SQL off\n"
 "Q %u"
 msgstr ""
-"SQL aus\n"
-"Q %u"
 
 #: src/dialog_psk.c
 msgid "Knob: squelch on the quality - noise reads about 50, default 68"
@@ -5868,7 +5852,7 @@ msgstr "%s Squelch %s"
 #: src/dialog_psk.c
 #, c-format
 msgid "#%06x PSK: stop TX first#"
-msgstr ""#%06x PSK: stoppe TX zuerst"
+msgstr ""
 
 #: src/dialog_psk.c
 #, c-format
@@ -5876,13 +5860,11 @@ msgid ""
 "Mode\n"
 "%s"
 msgstr ""
-"Mode\n"
-"%s"
 
 #: src/dialog_psk.c
 #, c-format
 msgid "#%06x PSK: TX busy#"
-msgstr "#%06x PSK: TX belegt"
+msgstr ""
 
 #: src/dialog_psk.c
 msgid "PSK msg:"
@@ -5891,19 +5873,19 @@ msgstr "PSK-Nachricht:"
 #: src/dialog_psk.c
 #, c-format
 msgid "#%06x Could not write /mnt/psk_macros.txt#"
-msgstr "#%06x Kann nicht schreiben /mnt/psk_macros.txt#"
+msgstr ""
 
 #: src/dialog_scan.c
 msgid "Airband"
-msgstr "Flugband"
+msgstr ""
 
 #: src/dialog_scan.c
 msgid "HF Air"
-msgstr "HF Flugzeug"
+msgstr ""
 
 #: src/dialog_scan.c
 msgid "Segment"
-msgstr "Segment"
+msgstr ""
 
 #: src/dialog_scan.c
 msgid "Normal"
@@ -5911,7 +5893,7 @@ msgstr "Normal"
 
 #: src/dialog_scan.c
 msgid "(SCAN 1:2)"
-msgstr "(SCAN 1:2)"
+msgstr ""
 
 #: src/dialog_scan.c src/settings_window.cpp
 msgid "Source"
@@ -5922,61 +5904,53 @@ msgid ""
 "Lock\n"
 "out"
 msgstr ""
-"Lock\n"
-"aus"
 
 #: src/dialog_scan.c
 msgid "(SCAN 2:2)"
-msgstr "(SCAN 2:2)"
+msgstr ""
 
 #: src/dialog_scan.c
 msgid ""
 "Stop at\n"
 "Auto"
 msgstr ""
-"Stopa an\n"
-"Auto"
 
 #: src/dialog_scan.c
 msgid ""
 "Speed\n"
 "Normal"
 msgstr ""
-"Geschwindigkeit\n"
-"Normal"
 
 #: src/dialog_scan.c
 msgid ""
 "Hang\n"
 "2 s"
 msgstr ""
-"Warten\n"
-"2 s"
 
 #: src/dialog_scan.c
 msgid "STOPPED"
-msgstr "GESTOPPT"
+msgstr ""
 
 #: src/dialog_scan.c
 msgid "SCANNING"
-msgstr "SCANNING"
+msgstr ""
 
 #: src/dialog_scan.c
 msgid "BUSY"
-msgstr "BELEGT"
+msgstr ""
 
 #: src/dialog_scan.c
 msgid "PAUSED"
-msgstr "PAUSIERT"
+msgstr ""
 
 #: src/dialog_scan.c
 msgid "NOTHING TO SCAN"
-msgstr "NICHTS ZU SCANNEN"
+msgstr ""
 
 #: src/dialog_scan.c
 #, c-format
 msgid "%d to scan, pass %d.  Stops at %s%s"
-msgstr "%d zu scannen, %d erledigt. Hält bei %s%s"
+msgstr ""
 
 #: src/dialog_scan.c src/js8_window.c
 msgid "Auto: "
@@ -5985,29 +5959,29 @@ msgstr "Auto: "
 #: src/dialog_scan.c
 #, c-format
 msgid ".  %d locked out"
-msgstr ".  %d gesperrt"
+msgstr ""
 
 #: src/dialog_scan.c
 msgid "Heard  (latest first)"
-msgstr "Gehört  (neueste zuerst)"
+msgstr ""
 
 #: src/dialog_scan.c
 msgid "Heard: nothing yet"
-msgstr "Gehört: noch nichts"
+msgstr ""
 
 #: src/dialog_scan.c
 #, c-format
 msgid "SCANNER   %s"
-msgstr "SCANNER   %s"
+msgstr ""
 
 #: src/dialog_scan.c
 #, c-format
 msgid "%s  %s  hang %d s"
-msgstr "%s  %s  hängt %d s"
+msgstr ""
 
 #: src/dialog_scan.c
 msgid "Resume"
-msgstr "Resume"
+msgstr ""
 
 #: src/dialog_scan.c
 #, c-format
@@ -6015,8 +5989,6 @@ msgid ""
 "Stop at\n"
 "%s"
 msgstr ""
-"Stopa bei\n"
-"%s"
 
 #: src/dialog_scan.c
 #, c-format
@@ -6024,8 +5996,6 @@ msgid ""
 "Speed\n"
 "%s"
 msgstr ""
-"Geschwindigkeit\n"
-"%s"
 
 #: src/dialog_scan.c
 #, c-format
@@ -6033,12 +6003,10 @@ msgid ""
 "Hang\n"
 "%d s"
 msgstr ""
-"Warte\n"
-"%d s"
 
 #: src/dialog_scan.c
 msgid "Scanner: not while transmitting"
-msgstr "Scanner: nicht während Sendung"
+msgstr ""
 
 #: src/dialog_snake.c
 msgid "Restart"
@@ -6051,7 +6019,7 @@ msgstr "Beenden"
 #: src/dialog_snake.c
 #, c-format
 msgid "SCORE %04d   BEST %04d"
-msgstr "PUNKTZAHL %04d   BESTE %04d"
+msgstr ""
 
 #: src/dialog_snake.c
 #, c-format
@@ -16878,10 +16846,6 @@ msgstr ""
 
 #: src/winlink_mail.c
 msgid "Gateways"
-msgstr ""
-
-#: src/winlink_mail.c
-msgid "Pat's gateway list did not come"
 msgstr ""
 
 #: src/winlink_mail.c

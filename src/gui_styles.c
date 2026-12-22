@@ -11,6 +11,7 @@
 #include "theme.h"
 #include "mono.h"
 #include "fonts/font_select.h"
+#include <unistd.h>
 
 /* The panel's background pictures: copied to RAM at boot (x6100_daemon) */
 #define SHM_IMAGES "A:/dev/shm/images/"
@@ -288,12 +289,18 @@ static void message_colours(bool strong) {
         lv_style_t *s = boxes[i];
 
         if (s == &panel_style && theme_shape.images) {
-            lv_style_remove_prop(s, LV_STYLE_BG_OPA);
-            lv_style_remove_prop(s, LV_STYLE_BG_COLOR);
-            lv_style_remove_prop(s, LV_STYLE_BORDER_WIDTH);
-            lv_style_remove_prop(s, LV_STYLE_BORDER_COLOR);
-            lv_style_set_bg_img_src(s, theme_shape.images == 1 ? SHM_IMAGES "panel_dark.bin" : SHM_IMAGES "panel.bin");
-            continue;
+            const char *img = theme_shape.images == 1 ? SHM_IMAGES "panel_dark.bin" : SHM_IMAGES "panel.bin";
+            /* The picture must exist: without it LVGL re-reads the missing file every frame
+             * ("Couldn't read the background image" in the journal) */
+            /* img+2 skips the "A:" LVGL drive letter (LV_FS_POSIX_LETTER in lv_conf.h) */
+            if (access(img + 2, R_OK) == 0) {
+                lv_style_remove_prop(s, LV_STYLE_BG_OPA);
+                lv_style_remove_prop(s, LV_STYLE_BG_COLOR);
+                lv_style_remove_prop(s, LV_STYLE_BORDER_WIDTH);
+                lv_style_remove_prop(s, LV_STYLE_BORDER_COLOR);
+                lv_style_set_bg_img_src(s, img);
+                continue;
+            }
         }
         lv_style_remove_prop(s, LV_STYLE_BG_IMG_SRC);
         lv_style_set_bg_opa(s, LV_OPA_COVER);

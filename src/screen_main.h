@@ -66,6 +66,11 @@ void main_screen_vol_press(void);
 void main_screen_mfk(int dir);
 void main_screen_agc_next();
 
+/* The keyboard's stand-ins for them: the main encoder tuned (dir -1, +1), the third encoder
+ * (SQL, RFG, and the VOL's family) turned (dir -1, +1) */
+void main_screen_tune(int dir);
+void main_screen_vol_turn(int dir);
+
 /* Locks set by the apps, checked by the web remote. The frequency is locked while an app holds it or the user
  * locked it (main_screen_freq_locked); the app's hold leaves the user's lock as it was */
 void main_screen_lock_freq(bool lock);

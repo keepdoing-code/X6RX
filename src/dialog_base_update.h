@@ -14,13 +14,6 @@ extern "C" {
 
 extern dialog_t *dialog_base_update;
 
-/* The window opened with OpenX6X00's own base chosen (base_ours.h; its file in /mnt/base_update), or a line that it is
- * not there. It only chooses: Flash asks before it writes (base_notice.c) */
-void base_update_open_ours(void);
-
-/* The base is being written, or was and the radio's power-off is awaited, the window open or closed. LVGL thread */
-bool base_update_flashing(void);
-
 /* The last check's word for Settings > Info: "1.0.9 out", "latest", or "" before any check (check.json) */
 void base_update_status(char *buf, size_t n);
 

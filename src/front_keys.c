@@ -212,7 +212,7 @@ static void key_in(keypad_t *pad, const struct input_event *in, lv_indev_data_t 
             pad->evdev_state = LV_INDEV_STATE_PRESSED;
         }
     } else if (in->code == MFK_PRESS) {
-        mfk->pressed = in->value != 0;
+        if (mfk) mfk->pressed = in->value != 0;   /* the SBC has no MFK encoder */
         /* The encoder samples it at its next read: a quick press and release
          * in the same pass would be lost */
         data->continue_reading = false;

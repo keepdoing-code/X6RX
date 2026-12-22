@@ -119,7 +119,7 @@ class SettingsManager {
         StorageType::GLOBAL, pending_writes_, &global_params_};
     Parameter<int32_t> p_squelch{"sql", 0, 0, BOARD_SQL_MAX,
         StorageType::GLOBAL, pending_writes_, &global_params_};
-    Parameter<int32_t> p_rfgain{"rfgain", 63, 0, BOARD_RFG_MAX,
+    Parameter<int32_t> p_rfgain{"rfgain", BOARD_RFG_DEFAULT, 0, BOARD_RFG_MAX,
         StorageType::GLOBAL, pending_writes_, &global_params_};
     Parameter<int32_t> p_wefax_align{"wefax_align", 0, -1300, 1300, StorageType::GLOBAL, pending_writes_, &global_params_};
     Parameter<int32_t> p_wefax_tilt{"wefax_tilt", 0, -400, 400, StorageType::GLOBAL, pending_writes_, &global_params_};
@@ -328,6 +328,11 @@ class SettingsManager {
         StorageType::GLOBAL, pending_writes_, &global_params_};
     Parameter<int32_t> p_waterfall_ref{"waterfall_ref", 0, -40, 20,
         StorageType::GLOBAL, pending_writes_, &global_params_};
+    // Fine gain: a trim in dB applied to the IQ of the SDR boards, on top of the hardware gain.
+    // It lifts or drops spectrum, waterfall, S-meter and audio together, to fit a weak signal in
+    // among the noise. The tuner's stages stay on their hardware path
+    Parameter<int32_t> p_gain_trim{"gain_trim", 0, -20, 20,
+        StorageType::GLOBAL, pending_writes_, &global_params_};
     // S-meter calibration, dB added to the reading. -22: one X6100 against a calibrated transceiver on the same
     // antenna, and the X6200's start too (SMETER_CAL_START, smeter_att.h, #125). Now only the start value of
     // p_band_smeter_cal on bands never calibrated.
@@ -353,9 +358,10 @@ class SettingsManager {
 #endif
     Parameter<int32_t> p_smeter_rfg{"smeter_rfg", 60, 0, 200,
         StorageType::GLOBAL, pending_writes_, &global_params_};
-    // Waterfall lines/s: 1 = 5, 2 = 7.5 (frames averaged, less noisy),
-    // 3 = 15 (default), 4 = 20, 5 = 30
-    Parameter<int32_t> p_waterfall_speed{"waterfall_speed", 3, 1, 5,
+    // Waterfall lines/s, ten steps up to 62 a second (dsp.cpp's wf_frame_ms(); the SBC draws a
+    // line two pixels tall): 1 = 5, 2 = 7.5, 3 = 10, 4 = 12.5, 5 = 15 (default), 6 = 20, 7 = 25,
+    // 8 = 30, 9 = 40, 10 = 62
+    Parameter<int32_t> p_waterfall_speed{"waterfall_speed", 5, 1, 10,
         StorageType::GLOBAL, pending_writes_, &global_params_};
     // Spectrum and waterfall: 0 = VFO centered (the view follows it), 1 = fixed span (the VFO line moves)
     Parameter<int32_t> p_wf_mode{"wf_mode", 0, 0, 1,
@@ -373,8 +379,8 @@ class SettingsManager {
     // 3D tilt: 0 seen from the front (tall traces, little depth) to 10 from above
     Parameter<int32_t> p_wf_3d_tilt{"wf_3d_tilt", 5, 0, 10,
         StorageType::GLOBAL, pending_writes_, &global_params_};
-    // 3D floor: the noise base's height, 2 levels (of 255) a step; 0 no base: the noise cut away
-    Parameter<int32_t> p_wf_3d_floor{"wf_3d_floor", 12, 0, 40,
+    // 3D floor: levels (of 255) above each row's noise floor cut away with it
+    Parameter<int32_t> p_wf_3d_floor{"wf_3d_floor", 6, 0, 40,
         StorageType::GLOBAL, pending_writes_, &global_params_};
     // 3D range: the dB above the noise floor a trace's full height is (weak signals taller with less)
     Parameter<int32_t> p_wf_3d_range{"wf_3d_range", 40, 20, 60,
@@ -385,10 +391,6 @@ class SettingsManager {
     // 3D glide: the traces move back between rows, 1: 30 pictures a second (the old switch's on), 2: 20, 3: 15;
     // 0 off: a step at each new row, the least CPU
     Parameter<int32_t> p_wf_3d_glide{"wf_3d_glide", 2, 0, 3,
-        StorageType::GLOBAL, pending_writes_, &global_params_};
-    // 3D close-up: a fine waterfall around the VFO above the 3D, 0 off, 1-3 2, 5, 10 kHz across
-    // (wf_closeup_span_hz()); not on bases without IQ (HW_CAP_PSD)
-    Parameter<int32_t> p_wf_closeup{"wf_closeup", 2, 0, 3,
         StorageType::GLOBAL, pending_writes_, &global_params_};
     // String mapping encoder (cfg_ctrl_t) positions to bind values
     // (ENCODER_BIND_VOL/ENCODER_BIND_MFK/ENCODER_BIND_NONE). GLOBAL: persisted in the flat `params` table under key
@@ -543,38 +545,11 @@ class SettingsManager {
     // Voice messages (the Field Ops voice CQ too): playback level, dB
     Parameter<int32_t> p_voice_msg_gain{"voice_msg_gain", 0, -20, 10,
         StorageType::GLOBAL, pending_writes_, &global_params_};
-    // A hands-free Bluetooth headset's mic on the air (Settings > Bluetooth > Mic gain), dB: -6 so that F4OLI's
-    // AirPods Pro did not drive the ALC to 7.6 (24/11/2026)
-    Parameter<int32_t> p_bt_mic_gain{"bt_mic_gain", -6, -20, 20,
+    // A headset's mic on the air, hands-free on a USB Bluetooth dongle (Settings > Bluetooth > Mic gain), dB: -6, as
+    // OlivLoze's fork has it, where 0 dB drove the ALC to 7.6 on F4OLI's dummy load (24/11/2026). No migration: a
+    // missing row is the default
+    Parameter<int32_t> p_bt_mic_gain{"bt_mic_gain", -6, -20, 10,
         StorageType::GLOBAL, pending_writes_, &global_params_};
-    // Its equalizers (voice_eq.h): Off, Manual, Auto (VEQ_*), the bands in dB. Auto gain: the mic gain moved an over
-    // at a time towards an ALC of 2-3. TX auto writes the bands it learned here, from that many overs
-    Parameter<int32_t> p_bt_mic_agc{"bt_mic_agc", 0, 0, 1, StorageType::GLOBAL, pending_writes_, &global_params_};
-    /* the auto gain's time to follow the voice, in tenths of a second */
-    Parameter<int32_t> p_bt_mic_agc_t{"bt_mic_agc_t", 10, 3, 30, StorageType::GLOBAL, pending_writes_, &global_params_};
-    Parameter<int32_t> p_bt_mic_eq{"bt_mic_eq", 0, 0, 2, StorageType::GLOBAL, pending_writes_, &global_params_};
-    Parameter<int32_t> p_bt_mic_eq_bass{"bt_mic_eq_bass", 0, -12, 12, StorageType::GLOBAL, pending_writes_,
-        &global_params_};
-    Parameter<int32_t> p_bt_mic_eq_mid{"bt_mic_eq_mid", 0, -12, 12, StorageType::GLOBAL, pending_writes_,
-        &global_params_};
-    Parameter<int32_t> p_bt_mic_eq_treble{"bt_mic_eq_treble", 0, -12, 12, StorageType::GLOBAL, pending_writes_,
-        &global_params_};
-    Parameter<int32_t> p_bt_mic_eq_overs{"bt_mic_eq_overs", 0, 0, 9999, StorageType::GLOBAL, pending_writes_,
-        &global_params_};
-    // The headset's own play/pause button as a PTT (Settings > Bluetooth > BUTTON PTT, F4OLI 13/12/2026): a press keys
-    // the headset's mic, the next one lets it go, and TX stops by itself after bt_btn_ptt_s. Off until set: on a
-    // headset that button is play/pause
-    Parameter<int32_t> p_bt_btn_ptt{"bt_btn_ptt", 0, 0, 1, StorageType::GLOBAL, pending_writes_, &global_params_};
-    Parameter<int32_t> p_bt_btn_ptt_s{"bt_btn_ptt_s", 120, 30, 300, StorageType::GLOBAL, pending_writes_,
-        &global_params_};
-    // The headset's RX equalizer, as the mic's; Auto's bands are not kept (they follow what is heard)
-    Parameter<int32_t> p_bt_rx_eq{"bt_rx_eq", 0, 0, 2, StorageType::GLOBAL, pending_writes_, &global_params_};
-    Parameter<int32_t> p_bt_rx_eq_bass{"bt_rx_eq_bass", 0, -12, 12, StorageType::GLOBAL, pending_writes_,
-        &global_params_};
-    Parameter<int32_t> p_bt_rx_eq_mid{"bt_rx_eq_mid", 0, -12, 12, StorageType::GLOBAL, pending_writes_,
-        &global_params_};
-    Parameter<int32_t> p_bt_rx_eq_treble{"bt_rx_eq_treble", 0, -12, 12, StorageType::GLOBAL, pending_writes_,
-        &global_params_};
 
     // Spoken feedback (voice.cpp, Settings > Voice). The same names in the database as Jimr9's speech builds.
     // Mode: 0 Off (the default: nothing is loaded, nothing runs), 1 only while the screen is dark, 2 Always.
@@ -654,23 +629,10 @@ class SettingsManager {
         StorageType::GLOBAL, pending_writes_, &global_params_};
     Parameter<float, int32_t, 10> p_key_ratio{"key_ratio", 3.0f, 2.5f, 4.5f,
         StorageType::GLOBAL, pending_writes_, &global_params_};
-    /* The receiver's CW peak filter, where the base has it (HW_CAP_CW_PEAK). The X6100's: off, its Q a whole number.
-     * The X6200 has it with gdyuldin's base firmware only, on at Q 2.0 from the base's own start; here the Q is in
-     * tenths, 1.0 to 10.0. The defaults are that start (EXT_PAGE_CW_PEAK_ON and _TENTHS, hw/x6200/ext_page.h): they go
-     * to the base at every start, and change nothing there until the user moves them. Rows of their own for the X6200,
-     * as CESSB's below: a settings file that came from an X6100 does not switch it off there, nor bring a Q of the
-     * other kind */
-#ifdef BOARD_X6200
-    Parameter<int32_t>            p_cw_peak_on{"x6200_cw_peak_on", true, 0, 1,
-        StorageType::GLOBAL, pending_writes_, &global_params_};
-    Parameter<int32_t>            p_cw_peak_q{"x6200_cw_peak_q", 20, 10, 100,
-        StorageType::GLOBAL, pending_writes_, &global_params_};
-#else
     Parameter<int32_t>            p_cw_peak_on{"cw_peak_on", false, 0, 1,
         StorageType::GLOBAL, pending_writes_, &global_params_};
     Parameter<int32_t>            p_cw_peak_q{"cw_peak_q", 1, 1, 16,
         StorageType::GLOBAL, pending_writes_, &global_params_};
-#endif
     // USB paddle (paddle_keyer.c): per source the left code | the right one << 16
     Parameter<int32_t> p_paddle_kbd{"paddle_kbd", 29 | 97 << 16, 0, INT32_MAX,        // Left Ctrl, Right Ctrl
         StorageType::GLOBAL, pending_writes_, &global_params_};
@@ -701,8 +663,16 @@ class SettingsManager {
         StorageType::GLOBAL, pending_writes_, &global_params_};
 
     // CW decoder
+    // The SBC port starts with it off: a receive-only dongle, and the decoder's panel takes
+    // most of the waterfall on the CW segments of every band. It is a knob toggle on the CW
+    // page (Button: Decoder) all the same.
+#ifdef BOARD_RTLSDR
+    Parameter<int32_t> p_cw_decoder{"cw_decoder", false, 0, 1,
+        StorageType::GLOBAL, pending_writes_, &global_params_};
+#else
     Parameter<int32_t> p_cw_decoder{"cw_decoder", true, 0, 1,
         StorageType::GLOBAL, pending_writes_, &global_params_};
+#endif
     Parameter<int32_t> p_cw_tune{"cw_tune", true, 0, 1,
         StorageType::GLOBAL, pending_writes_, &global_params_};
     // Detection floor of the decoder (SNR in its ~60 Hz detection bandwidth).
@@ -758,41 +728,14 @@ class SettingsManager {
         StorageType::GLOBAL, pending_writes_, {}, &global_params_};
     Parameter<int32_t>            p_fm_emphasis{"fm_emphasis", false, 0, 1,
         StorageType::GLOBAL, pending_writes_, &global_params_};
-    /* The TX filter's edges, Hz, where the base has one to set (HW_CAP_TX_FILTER). The X6200 has it with gdyuldin's
-     * base firmware only; the defaults there are what that base starts with (EXT_PAGE_TX_LOW_HZ and _HIGH_HZ,
-     * hw/x6200/ext_page.h), as the CW peak's above. Rows of their own for the X6200: a settings file that came from an
-     * X6100 (300 to 3000 Hz at every start on the test base) does not change the base there */
-#ifdef BOARD_X6200
-    Parameter<int32_t>            p_tx_filter_low{"x6200_tx_filter_low", 180, {},
-        StorageType::GLOBAL, pending_writes_, {}, &global_params_};
-    Parameter<int32_t>            p_tx_filter_high{"x6200_tx_filter_high", 2900, {},
-        StorageType::GLOBAL, pending_writes_, {}, &global_params_};
-#else
     Parameter<int32_t>            p_tx_filter_low{"tx_filter_low", 160, {},
         StorageType::GLOBAL, pending_writes_, {}, &global_params_};
     Parameter<int32_t>            p_tx_filter_high{"tx_filter_high", 3000, {},
         StorageType::GLOBAL, pending_writes_, {}, &global_params_};
-#endif
-    /* CESSB, where the base has it (HW_CAP_CESSB). The X6100's patched and test bases start with it off; its level
-     * 3.7 dB. The X6200 has it with gdyuldin's base firmware only (hw/x6200/ext_page.h), and that base starts with
-     * it on at +2.0 dB. Our default is on at +5.0 dB, within the 0 to 6 dB the base takes: on the bench (20 m, a
-     * speech-like signal at full drive, X6200-Baseband PR #3) +5.0 dB gave +3.3 dB of average power over off at the
-     * same peak power, +2.0 dB only +1.4 dB, with the adjacent channel at the capture floor at every level. That
-     * holds only on a base with the PR #3 fix; on 1.2.4 as released a higher level makes the speech splatter worse.
-     * Rows of their own for the X6200: a settings file that came from an X6100 (off there at every start on the test
-     * base) does not switch it off */
-#ifdef BOARD_X6200
-    Parameter<int32_t>            p_cessb_on{"x6200_cessb_on", true, 0, 1,
-        StorageType::GLOBAL, pending_writes_, &global_params_};
-    Parameter<float, int32_t, 10> p_cessb_power_up{"x6200_cessb_level", 5.0f,
-        [](float v) { return clip(v, 0.0f, 6.0f); },
-        StorageType::GLOBAL, pending_writes_, {}, &global_params_};
-#else
     Parameter<int32_t>            p_cessb_on{"cessb_on", false, 0, 1,
         StorageType::GLOBAL, pending_writes_, &global_params_};
     Parameter<float, int32_t, 10> p_cessb_power_up{"cessb_power_up", 3.7f, {},
         StorageType::GLOBAL, pending_writes_, {}, &global_params_};
-#endif
     // Power display (Settings > Display > MAIN SCREEN, live): the box at the top right shows 0 the charge with the
     // time left or to full, 1 the voltages (the battery's, and the supply's when one is in), 2 the two in turn, 3 the
     // charge and, on a supply, the supply's voltage, on battery as 0 (#119) (clock.c)
@@ -929,15 +872,42 @@ class SettingsManager {
 #endif
     // BAND VFO params (context_id = bands_id). These are NOT in the band
     // registry: load_band_vfo() loads them in explicit dependency order so the
-    // DB restore/clamp rules can reference already-loaded siblings. Up to 1 GHz: the WR12's top
-    Parameter<int32_t> p_band_vfoa_freq{"vfoa_freq", 14'100'000, 100'000, 1'000'000'000,
+    // DB restore/clamp rules can reference already-loaded siblings. Up to 1 GHz on the X6100/X6200 (the WR12's top);
+    // on the SBC port the dongle is tuned to its own top (board.h BOARD_HF_MAX_HZ, 1.766 GHz on the V4) — the WR12's
+    // 1 GHz here was what stopped the knob and the band keys at 1 GHz even though band_use()/clamp_to_valid_hw_freq
+    // let the port past it
+#ifdef BOARD_RTLSDR
+    static constexpr int32_t BAND_VFO_FREQ_MAX = BOARD_HF_MAX_HZ;
+#else
+    static constexpr int32_t BAND_VFO_FREQ_MAX = 1'000'000'000;
+#endif
+    Parameter<int32_t> p_band_vfoa_freq{"vfoa_freq", 14'100'000, 100'000, BAND_VFO_FREQ_MAX,
         StorageType::BAND, pending_writes_};
-    Parameter<int32_t> p_band_vfob_freq{"vfob_freq", 14'150'000, 100'000, 1'000'000'000,
+    Parameter<int32_t> p_band_vfob_freq{"vfob_freq", 14'150'000, 100'000, BAND_VFO_FREQ_MAX,
         StorageType::BAND, pending_writes_};
     Parameter<int32_t> p_band_vfoa_mode{"vfoa_mode", radio_mode_usb, (int32_t)radio_mode_lsb, (int32_t)radio_mode_last,
         StorageType::BAND, pending_writes_};
     Parameter<int32_t> p_band_vfob_mode{"vfob_mode", radio_mode_usb, (int32_t)radio_mode_lsb, (int32_t)radio_mode_last,
         StorageType::BAND, pending_writes_};
+    /* Port #27: the front end is the radio's, not the band's, as the RF gain already is (p_rfgain). It is kept per
+     * VFO (A/B) — VFO A's PRE, ATT and AGC stay apart from VFO B's — but a band switch leaves them alone: the
+     * per-band figures made the gain jump at every band edge (and so the waterfall flash). On the SBC build they are
+     * GLOBAL, loaded once at start (init_load over global_params_); migrations.c _20 lifts the band's own rows to the
+     * flat table so the settings in use survive the change. The X6100/X6200 keep them per band (the #else) */
+#ifdef BOARD_RTLSDR
+    Parameter<int32_t> p_band_vfoa_att{"vfoa_att", radio_att_off, 0, (int32_t)radio_att_on,
+        StorageType::GLOBAL, pending_writes_, &global_params_};
+    Parameter<int32_t> p_band_vfoa_pre{"vfoa_pre", radio_pre_off, 0, (int32_t)radio_pre_on,
+        StorageType::GLOBAL, pending_writes_, &global_params_};
+    Parameter<int32_t> p_band_vfoa_agc{"vfoa_agc", radio_agc_auto, 0, (int32_t)radio_agc_auto,
+        StorageType::GLOBAL, pending_writes_, &global_params_};
+    Parameter<int32_t> p_band_vfob_att{"vfob_att", radio_att_off, 0, (int32_t)radio_att_on,
+        StorageType::GLOBAL, pending_writes_, &global_params_};
+    Parameter<int32_t> p_band_vfob_pre{"vfob_pre", radio_pre_off, 0, (int32_t)radio_pre_on,
+        StorageType::GLOBAL, pending_writes_, &global_params_};
+    Parameter<int32_t> p_band_vfob_agc{"vfob_agc", radio_agc_auto, 0, (int32_t)radio_agc_auto,
+        StorageType::GLOBAL, pending_writes_, &global_params_};
+#else
     Parameter<int32_t> p_band_vfoa_att{"vfoa_att", radio_att_off, 0, (int32_t)radio_att_on,
         StorageType::BAND, pending_writes_};
     Parameter<int32_t> p_band_vfoa_pre{"vfoa_pre", radio_pre_off, 0, (int32_t)radio_pre_on,
@@ -950,6 +920,7 @@ class SettingsManager {
         StorageType::BAND, pending_writes_};
     Parameter<int32_t> p_band_vfob_agc{"vfob_agc", radio_agc_auto, 0, (int32_t)radio_agc_auto,
         StorageType::BAND, pending_writes_};
+#endif
 
     // --- Transverter params (OTHER storage, fixed HW conversion) ---
     // context_id is the fixed transverter number (0 or 1) — never switched. NOT registered
@@ -988,7 +959,7 @@ class SettingsManager {
     // p_zoom_step_per_mode is off: their readers and writers never see the difference
     Parameter<int32_t> p_mode_freq_step{"freq_step", 500, [](int32_t v) { return clip(v, 1, 100000); },
         StorageType::MODE, pending_writes_, [this]() { on_mode_freq_step_not_found(); }, &mode_params_};
-    Parameter<int32_t> p_mode_zoom{"spectrum_factor", 1, [](int32_t v) { return clip(v, 1, 8); },
+    Parameter<int32_t> p_mode_zoom{"spectrum_factor", 1, [](int32_t v) { return clip(v, 1, 16); },
         StorageType::MODE, pending_writes_, [this]() { on_mode_zoom_not_found(); }, &mode_params_};
     // The step last chosen at the zoom 1, 2, 4 and 8 (100, 50, 25 and 12.5 kHz), 0 none yet (p_step_per_zoom,
     // #132). Bound as the zoom and the step are (zoom_step_scope); a row not there is none, not the last mode's
@@ -1216,11 +1187,6 @@ class SettingsManager {
     // band_id's own where it shares with none, nothing outside the bands. Read from the list each time: the web page
     // edits it while the radio runs
     static std::vector<BandInfo> smeter_parts(int32_t band_id);
-
-    // The current mode's filter as it comes new (DFL > Filter reset): the edges it would show, and setting them.
-    // Only the current mode's; the other modes keep theirs
-    void filter_default(int32_t *low, int32_t *high);
-    void filter_reset();
 
 #ifdef BOARD_X6200
     // The X6200's attenuator figure for the power the radio is on, battery or a supply: the one the meter adds back

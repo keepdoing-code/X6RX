@@ -622,9 +622,9 @@ static Frame *process_req(const Frame *req) {
                         // RFG
                         if (data_size == 1) {
                             resp->set_payload_len(4);
-                            to_bcd_be(&resp->data[1], cfg_sm.p_rfgain.get() * 255 / 100, 3);
+                            to_bcd_be(&resp->data[1], cfg_sm.p_rfgain.get() * 255 / BOARD_RFG_MAX, 3);
                         } else if (data_size == 3) {
-                            cfg_sm.p_rfgain.set(from_bcd_be(&req->data[1], 3) * 100 / 255);
+                            cfg_sm.p_rfgain.set(from_bcd_be(&req->data[1], 3) * BOARD_RFG_MAX / 255);
                         }
                         break;
                     case 0x03:
@@ -999,11 +999,11 @@ static Frame *process_req(const Frame *req) {
                     case 0x15:  // Scope span settings: half span, follows the radio zoom
                         if (data_size <= 2) {
                             resp->set_payload_len(8);
-                            to_bcd(&resp->data[1] + 1, 50000 / cfg_sm.p_mode_zoom.get(), 10);
+                            to_bcd(&resp->data[1] + 1, BOARD_SPAN_HZ / 2 / cfg_sm.p_mode_zoom.get(), 10);
                         } else if (data_size >= 7) {
                             int32_t span = from_bcd(&req->data[2], 10);
                             int32_t zoom = 1;
-                            while (zoom < 8 && 50000 / (zoom * 2) >= span)
+                            while (zoom < 16 && BOARD_SPAN_HZ / 2 / (zoom * 2) >= span)
                                 zoom *= 2;
                             cfg_sm.p_mode_zoom.set(zoom);
                             resp->set_code(CODE_OK);

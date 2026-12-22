@@ -4,25 +4,16 @@
  *  OpenX6X00 - The X6200's base firmware from the radio's own screen: Settings > Info >
  *  Base firmware. What tools/base_update does from a computer, here:
  *    - the list: the releases known (/usr/share/x6100/base_releases.txt), each "here" when its file is in
- *      /mnt/base_update, "on xiegu.eu" or "on GitHub" when it can be fetched. Copied there first: the file the card
- *      image carries (/usr/share/x6100/base, tools/base_update/image_base.py) and Xiegu's own system's (/usr/firmware
- *      on the internal memory). Any other .xgf found there is an unknown file (base_flash --identify --unknown-ok: a
- *      multiple of 16 bytes, 16 KiB to 896 KiB on the X6200 or 512 KiB on the X6100, not a plain ARM image), and the
- *      releases the last check found that the list does not have are there as new. OpenX6X00's own base (base_ours.h)
- *      is one of the releases known, named so; a file with its name that is none of its releases is refused, here and
- *      by base_flash. The MFK chooses one;
- *    - Get: x6x00-base-fetch streams Xiegu's update zip from xiegu.eu and keeps only the base file, checked.
- *      OpenX6X00's own comes from the releases of Guru-RF/X6200-Baseband on GitHub, kept only when its SHA-256 is the
- *      list's, or for a release the list does not have yet its own SHA256SUMS': that one's line is in
- *      /mnt/base_update/ours.txt then, which is read with the list;
- *    - Check: xiegu.eu's downloads page and those releases against the list and this base, whenever pressed (the same
- *      look as the daily check's, S99basecheck, which is off until the owner turns it on: Settings > Info > Daily base
- *      check);
+ *      /mnt/base_update (Xiegu's own system's /usr/firmware on the internal memory is copied there first), "on
+ *      xiegu.eu" when it can be fetched; any other .xgf found there as an unknown file (base_flash --identify
+ *      --unknown-ok: a multiple of 16 bytes, 16 to 512 KiB, not a plain ARM image), and releases xiegu.eu has that the
+ *      list does not (the last check). The MFK chooses one;
+ *    - Get: x6x00-base-fetch streams Xiegu's update zip from xiegu.eu and keeps only the base file, checked;
+ *    - Check: xiegu.eu's downloads page against the list and this base, whenever pressed (the same look as the daily
+ *      check's, S99basecheck, which is off until the owner turns it on: Settings > Info > Daily base check);
  *    - Flash: base_flash (/usr/sbin/x6x00-base-flash: Xiegu's own app 1.0.8, step for step) as a child, the base lent
  *      to it meanwhile (radio_base_hold: the radio thread off /dev/ttyS1, every write off the base), as Xiegu's app
  *      runs its worker with its own reading of the port paused. An unknown file asks twice.
- *  The start's notice of a base that is not ours (base_notice.c) opens it too, with our base's file chosen in the list
- *  when it is here (choose_ours); Flash and its questions are the same.
  *  The log: the children's lines, every kernel message from the moment a write starts (/dev/kmsg), and the base's
  *  serial port: the new firmware's stream starting (it runs once 9 to 12 kB/s come in) and stopping (the base then
  *  switches the radio off, about three minutes after: switch it on again). All of it also in /mnt/base_update.log,
@@ -33,7 +24,6 @@
 
 #include "dialog_base_update.h"
 
-#include "base_ours.h"
 #include "button_bar.h"
 #include "clock.h"
 #include "gui_events.h"
@@ -62,12 +52,9 @@
 #define FLASHER     "/usr/sbin/x6x00-base-flash"
 #define FETCHER     "/usr/sbin/x6x00-base-fetch"
 #define RELEASES    "/usr/share/x6100/base_releases.txt"
-#define IMAGE_DIR   "/usr/share/x6100/base"         /* the base file this card image came with */
 #define BASE_DIR    "/mnt/base_update"
-#define OURS_LIST   BASE_DIR "/ours.txt"            /* our releases Get brought that RELEASES does not have */
 #define CHECK_JSON  BASE_DIR "/check.json"
-#define ANNOUNCED   BASE_DIR "/announced"           /* the newer release last said: Xiegu's, and ours */
-#define ANNOUNCED_OURS BASE_DIR "/announced_ours"
+#define ANNOUNCED   BASE_DIR "/announced"
 #define LOG_PATH    "/mnt/base_update.log"
 #define EMMC_DEV    "/dev/mmcblk2p2"                /* Xiegu's own system, on the internal memory */
 #define EMMC_AT     "/tmp/x6x00-emmc-ro"
@@ -106,8 +93,7 @@ dialog_t *dialog_base_update = &dialog;
 /* A row of the list */
 typedef struct {
     char ver[16], built[16], name[64], path[200], link[160], sha[65];
-    bool on_site, own, unknown, bad;    /* fetchable; a factory build, on no site; not in the list; not an .xgf */
-    bool ours, refused;                 /* OpenX6X00's own base; named as one, but none of its releases: never a path */
+    bool on_site, own, unknown, bad;    /* fetchable; a factory build, not on xiegu.eu; not in the list; not an .xgf */
 } item_t;
 
 static lv_obj_t   *body, *head, *list, *scroll, *label;
@@ -139,7 +125,6 @@ static bool             rx_have, streaming, stream_seen;
 static int              last_rc = -1;
 static bool             recover, lent;          /* lent: the base lent (radio_base_hold) from a write to the power-off */
 static char             check_line[200];
-static bool             for_ours;               /* opened for our base's file (base_update_open_ours), until closed */
 
 /* ---- the log: on screen and on the card -------------------------------------------------------------------------- */
 
@@ -251,100 +236,55 @@ static bool read_check(char *json, size_t n) {
     return r > 0;
 }
 
-/* The first or next string of an array of check.json's, from p on (json_array, then what this gave back): where to go
- * on, NULL at its end */
-static const char *json_next(const char *p, char *out, size_t n) {
-    size_t l;
-
-    p += strcspn(p, "\"]");
-    if (*p != '"') return NULL;
-    l = strcspn(++p, "\"");
-    snprintf(out, n, "%.*s", (int)(l < n ? l : n - 1), p);
-    return p[l] ? p + l + 1 : NULL;
-}
-
-static const char *json_array(const char *json, const char *key) {
-    char        pat[64];
-    const char *p;
-
-    snprintf(pat, sizeof(pat), "\"%s\": [", key);
-    return (p = strstr(json, pat)) ? p + strlen(pat) : NULL;
-}
-
-/* What the last check found on a site: its latest release, and NEWER when it is than this base (OpenX6X00's own, on a
- * base of Xiegu's: than the list's) */
-static void site_word(const char *json, const char *latest, const char *newer, const char *failed, char *out,
-                      size_t n) {
-    char ver[16];
-
-    json_str(json, latest, ver, sizeof(ver));
-    if (json_true(json, failed)) {
-        snprintf(out, n, "no answer");
-    } else {
-        snprintf(out, n, "%s%s", ver[0] ? ver : "not checked yet", json_true(json, newer) ? " NEWER" : "");
-    }
-}
-
 static void check_summary(void) {
-    char json[4096], when[40], xiegu[32], ours[32];
+    char json[4096], when[40], latest[16];
 
     check_line[0] = '\0';
     if (!read_check(json, sizeof(json))) {
         snprintf(check_line, sizeof(check_line), params.base_daily_check.x
-                 ? "xiegu.eu, GitHub: not checked yet (Check, or the daily check once online)"
-                 : "xiegu.eu, GitHub: not checked yet (Check; the daily check is off: Settings > Info)");
+                 ? "xiegu.eu: not checked yet (Check, or the daily check once online)"
+                 : "xiegu.eu: not checked yet (Check; the daily check is off: Settings > Info)");
         return;
     }
-    json_str(json, "checked", when, sizeof(when));      /* to the minute: "2026-12-21 14:23" */
-    site_word(json, "latest", "newer", "xiegu_failed", xiegu, sizeof(xiegu));
-    site_word(json, "ours_latest", "ours_newer", "ours_failed", ours, sizeof(ours));
-    snprintf(check_line, sizeof(check_line), "%.16s UTC: on xiegu.eu %s, on GitHub %s", when, xiegu, ours);
+    json_str(json, "checked", when, sizeof(when));
+    json_str(json, "latest", latest, sizeof(latest));
+    snprintf(check_line, sizeof(check_line), "xiegu.eu, %s: latest %s%s", when, latest,
+             json_true(json, "newer") ? " - NEWER than this base" : "");
 }
 
 void base_update_status(char *buf, size_t n) {
-    char json[4096], latest[16], ours[16];
+    char json[4096], latest[16];
 
     buf[0] = '\0';
     if (!read_check(json, sizeof(json))) return;
     json_str(json, "latest", latest, sizeof(latest));
-    json_str(json, "ours_latest", ours, sizeof(ours));
-    if (json_true(json, "ours_newer")) {
-        snprintf(buf, n, "%s out", ours);
-    } else if (json_true(json, "newer")) {
+    if (json_true(json, "newer")) {
         snprintf(buf, n, "%s out", latest);
-    } else if (latest[0] && ours[0]) {          /* both sites have been read */
+    } else if (latest[0]) {
         snprintf(buf, n, "latest");
     }
 }
 
-/* A newer release the check found, said once: the last one said is kept in the file at path */
-static void announce(const char *json, const char *newer, const char *latest, const char *path) {
-    char  ver[16], seen[16] = "";
+/* Every ten minutes, the first a minute after the start: a newer release the daily check found, said once; nothing
+ * while the daily check is off (Settings > Info), as Check's own result is in the window already */
+static void watch_cb(lv_timer_t *t) {
+    char  json[4096], latest[16], seen[16] = "";
     FILE *f;
 
-    if (!json_true(json, newer)) return;
-    json_str(json, latest, ver, sizeof(ver));
-    if ((f = fopen(path, "r"))) {
+    lv_timer_set_period(t, 600000);
+    if (!params.base_daily_check.x) return;
+    if (!read_check(json, sizeof(json)) || !json_true(json, "newer")) return;
+    json_str(json, "latest", latest, sizeof(latest));
+    if ((f = fopen(ANNOUNCED, "r"))) {
         if (fgets(seen, sizeof(seen), f)) seen[strcspn(seen, "\r\n")] = '\0';
         fclose(f);
     }
-    if (!ver[0] || !strcmp(seen, ver)) return;
-    msg_schedule_long_text_fmt("Base firmware %s is out: Settings > Info > Base firmware", ver);
-    if ((f = fopen(path, "w"))) {
-        fprintf(f, "%s\n", ver);
+    if (!latest[0] || !strcmp(seen, latest)) return;
+    msg_schedule_long_text_fmt("Base firmware %s is out: Settings > Info > Base firmware", latest);
+    if ((f = fopen(ANNOUNCED, "w"))) {
+        fprintf(f, "%s\n", latest);
         fclose(f);
     }
-}
-
-/* Every ten minutes, the first a minute after the start: a newer release the daily check found, Xiegu's or ours, said
- * once; nothing while the daily check is off (Settings > Info), as Check's own result is in the window already */
-static void watch_cb(lv_timer_t *t) {
-    char json[4096];
-
-    lv_timer_set_period(t, 600000);
-    if (!params.base_daily_check.x || !read_check(json, sizeof(json))) return;
-    announce(json, "newer", "latest", ANNOUNCED);
-    announce(json, "ours_newer", "ours_latest", ANNOUNCED_OURS);
 }
 
 void base_update_watch_init(void) {
@@ -391,21 +331,15 @@ static void list_show(void) {
     }
     for (int i = first; i < n_items && i < first + LIST_ROWS; i++) {
         const item_t *it = &items[i];
-        const char   *where = it->bad        ? "NOT AN .XGF "
-                              : it->refused  ? "REFUSED     "
-                              : it->path[0]  ? "HERE        "
-                              : !it->on_site ? "            "
-                              : it->ours     ? "ON GITHUB   "
-                                             : "ON XIEGU.EU ";
-        const char   *whose = it->refused   ? "  not an OpenX6X00 release"
-                              : it->ours    ? "  OpenX6X00"
-                              : it->own     ? "  (factory build)"
-                              : it->unknown ? "  UNKNOWN"
-                                            : "";
+        const char   *where = it->bad       ? "NOT AN .XGF "
+                              : it->path[0] ? "HERE        "
+                              : it->on_site ? "ON XIEGU.EU "
+                                            : "            ";
         size_t        l     = strlen(s);
 
-        snprintf(s + l, sizeof(s) - l, "%s %-10s %-10s %s %s%s%s\n", i == sel ? ">" : " ",
-                 it->ver[0] ? it->ver : "?", it->built, where, it->name[0] ? it->name : "-", whose,
+        snprintf(s + l, sizeof(s) - l, "%s %-7s %-10s %s %s%s%s%s\n", i == sel ? ">" : " ",
+                 it->ver[0] ? it->ver : "?", it->built, where, it->name[0] ? it->name : "-",
+                 it->own ? "  (factory build)" : "", it->unknown ? "  UNKNOWN" : "",
                  !strcmp(it->ver, radio_base_ver_str()) && !it->unknown ? "  <- NOW" : "");
     }
     if (n_items > LIST_ROWS) {
@@ -430,8 +364,8 @@ static void scan_say(const char *fmt, ...) {
     pthread_mutex_unlock(&lines_lock);
 }
 
-/* base_flash --identify --unknown-ok: its version ("1.0.8", "unknown", or "refused": named as OpenX6X00's own and not
- * in its list) and SHA-256; ver "" for a file that is no .xgf it could write */
+/* base_flash --identify --unknown-ok: its version ("1.0.8", "unknown") and SHA-256; ver "" for a file it would not
+ * write (not an .xgf) */
 static void identify(const char *path, char *ver, size_t n, char *sha) {
     char  cmd[320], out[160] = "", v[16] = "";
     FILE *p;
@@ -494,105 +428,10 @@ static item_t *add_item(void) {
     return &items[n_items++];
 }
 
-/* The base files of a folder copied to BASE_DIR, each once by its SHA-256: a file already here under any name is not
- * copied again, nor is a file of the same name overwritten */
-static void copy_in(const char *dir, const char *whose) {
-    DIR           *d = opendir(dir);
-    struct dirent *e;
-
-    if (!d) return;
-    while ((e = readdir(d))) {
-        char   path[320], to[320], ver[16], sha[65];
-        size_t l = strlen(e->d_name);
-
-        if (l < 5 || strcmp(e->d_name + l - 4, ".xgf")) continue;
-        snprintf(path, sizeof(path), "%s/%s", dir, e->d_name);
-        snprintf(to, sizeof(to), BASE_DIR "/%s", e->d_name);
-        identify(path, ver, sizeof(ver), sha);
-        if (sha[0] ? here_already(sha) : !access(to, F_OK)) continue;
-        if (!access(to, F_OK)) snprintf(to, sizeof(to), BASE_DIR "/%.*s-%.8s.xgf", (int)(l - 4), e->d_name, sha);
-        if (copy_file(path, to)) {
-            scan_say("copied from %s: %s", whose, strrchr(to, '/') + 1);
-        } else {
-            scan_say("%s could not be copied from %s to " BASE_DIR ".", e->d_name, whose);
-        }
-    }
-    closedir(d);
-}
-
-/* The .xgf files in BASE_DIR, as this look finds them */
-static struct {
-    char name[64], ver[16], sha[65];
-    bool used;
-} here[MAX_ITEMS];
-static int n_here;
-
-/* The image's own list has this release */
-static bool in_list(const char *ver) {
-    FILE *f = fopen(RELEASES, "r");
-    char  line[512], v[16];
-    bool  found = false;
-
-    if (!f) return false;
-    while (!found && fgets(line, sizeof(line), f)) {
-        found = line[0] != '#' && sscanf(line, "%15s", v) == 1 && !strcmp(v, ver);
-    }
-    fclose(f);
-    return found;
-}
-
-/* The releases of a list, in its order (newest first), each here when a file's sum is its. OURS_LIST gives only
- * OpenX6X00's own, and only those the image's list does not have: for one it has, its own line counts */
-static bool add_list(const char *list_path) {
-    FILE *f    = fopen(list_path, "r");
-    bool  more = !strcmp(list_path, OURS_LIST);
-    char  line[512];
-
-    if (!f) return false;
-    while (fgets(line, sizeof(line), f)) {
-        char    ver[16], built[16], name[64], size[16], sha[80], zsize[16], zsha[80], url[300];
-        item_t *it;
-
-        if (line[0] == '#' || sscanf(line, "%15s %15s %63s %15s %79s %15s %79s %299s", ver, built, name, size, sha,
-                                     zsize, zsha, url) != 8)
-            continue;
-        if (more && (!base_file_ours(name) || !strstr(ver, "-rfg") || in_list(ver))) continue;
-        if (!(it = add_item())) break;
-        snprintf(it->ver, sizeof(it->ver), "%s", ver);
-        snprintf(it->built, sizeof(it->built), "%s", built);
-        snprintf(it->name, sizeof(it->name), "%s", name);
-        snprintf(it->sha, sizeof(it->sha), "%s", sha);
-        it->ours    = base_file_ours(name);
-        it->on_site = it->ours || strcmp(url, "-");     /* ours on GitHub, whose releases need no address here */
-        it->own     = !it->on_site;
-        for (int i = 0; i < n_here; i++) {
-            if (strcmp(here[i].sha, sha)) continue;
-            if (!it->path[0]) snprintf(it->path, sizeof(it->path), BASE_DIR "/%s", here[i].name);
-            here[i].used = true;                /* another copy of it: the same file, not listed again */
-        }
-    }
-    fclose(f);
-    return true;
-}
-
-/* A row for a release the last check found that the list does not have, to be fetched; NULL when it is there already */
-static item_t *add_new(const char *ver) {
-    item_t *it;
-
-    for (int i = 0; i < n_items; i++)
-        if (!strcmp(items[i].ver, ver)) return NULL;
-    if ((it = add_item())) {
-        snprintf(it->ver, sizeof(it->ver), "%s", ver);
-        snprintf(it->built, sizeof(it->built), "new");
-        it->on_site = true;
-    }
-    return it;
-}
-
 static void *scan_main(void *arg) {
     DIR           *d;
     struct dirent *e;
-    char           path[300], to[320], json[4096];
+    char           path[300], to[320], line[512], json[4096];
     FILE          *f;
 
     (void)arg;
@@ -602,18 +441,35 @@ static void *scan_main(void *arg) {
         return NULL;
     }
     mkdir(BASE_DIR, 0755);
-    /* The card image brings OpenX6X00's own base, the latest when it was made; and Xiegu's own system keeps its base
-     * files for its UPGRADE screen, mounted read-only meanwhile */
-    copy_in(IMAGE_DIR, "this image");
+    /* Xiegu's own system keeps its base files for its UPGRADE screen: copied here once, read-only meanwhile. Once by
+     * its SHA-256: a file already here under any name is not copied again, nor is a file of the same name overwritten */
     mkdir(EMMC_AT, 0755);
     if (system("grep -q '^" EMMC_DEV " ' /proc/mounts || mount -o ro,noload " EMMC_DEV " " EMMC_AT " 2>/dev/null") == 0 &&
-        !access(EMMC_AT "/usr/firmware", F_OK)) {
-        copy_in(EMMC_AT "/usr/firmware", "Xiegu's system");
+        (d = opendir(EMMC_AT "/usr/firmware"))) {
+        while ((e = readdir(d))) {
+            size_t l = strlen(e->d_name);
+
+            if (l < 5 || strcmp(e->d_name + l - 4, ".xgf")) continue;
+            char ver[16], sha[65];
+
+            snprintf(path, sizeof(path), EMMC_AT "/usr/firmware/%s", e->d_name);
+            snprintf(to, sizeof(to), BASE_DIR "/%s", e->d_name);
+            identify(path, ver, sizeof(ver), sha);
+            if (sha[0] ? here_already(sha) : !access(to, F_OK)) continue;
+            if (!access(to, F_OK)) snprintf(to, sizeof(to), BASE_DIR "/%.*s-%.8s.xgf", (int)(l - 4), e->d_name, sha);
+            if (copy_file(path, to)) scan_say("copied from Xiegu's system: %s", strrchr(to, '/') + 1);
+        }
+        closedir(d);
         if (system("umount " EMMC_AT " 2>/dev/null")) scan_say("(the internal memory could not be unmounted)");
     }
     /* Every .xgf here, whatever its name: its version and SHA-256. Files are told apart by their sum, not their name or
      * date: a copy under another name is the same file, and the two 1.0.7 builds are two */
-    n_here = 0;
+    static struct {
+        char name[64], ver[16], sha[65];
+        bool used;
+    } here[MAX_ITEMS];
+    int n_here = 0;
+
     if ((d = opendir(BASE_DIR))) {
         while ((e = readdir(d)) && n_here < MAX_ITEMS) {
             size_t l = strlen(e->d_name);
@@ -630,12 +486,33 @@ static void *scan_main(void *arg) {
         }
         closedir(d);
     }
-    /* The releases known: OpenX6X00's own that Get brought since the image was made, then the image's list */
-    add_list(OURS_LIST);
-    if (!add_list(RELEASES)) scan_say(RELEASES " is not on this image.");
-    /* The rest: unknown files (or ones fetched from xiegu.eu that the list does not have yet), each sum once. One named
-     * as OpenX6X00's own is not unknown but refused: its releases are in the lists, so it is another build, gdyuldin's
-     * own release or a damaged copy, and base_flash does not write it either */
+    /* The releases known, in the list's order (newest first), each here when a file's sum is its */
+    if ((f = fopen(RELEASES, "r"))) {
+        while (fgets(line, sizeof(line), f)) {
+            char    ver[16], built[16], name[64], size[16], sha[80], zsize[16], zsha[80], url[300];
+            item_t *it;
+
+            if (line[0] == '#' || sscanf(line, "%15s %15s %63s %15s %79s %15s %79s %299s", ver, built, name, size, sha,
+                                         zsize, zsha, url) != 8)
+                continue;
+            if (!(it = add_item())) break;
+            snprintf(it->ver, sizeof(it->ver), "%s", ver);
+            snprintf(it->built, sizeof(it->built), "%s", built);
+            snprintf(it->name, sizeof(it->name), "%s", name);
+            snprintf(it->sha, sizeof(it->sha), "%s", sha);
+            it->on_site = strcmp(url, "-") != 0;
+            it->own     = !it->on_site;
+            for (int i = 0; i < n_here; i++) {
+                if (strcmp(here[i].sha, sha)) continue;
+                if (!it->path[0]) snprintf(it->path, sizeof(it->path), BASE_DIR "/%s", here[i].name);
+                here[i].used = true;            /* another copy of it: the same file, not listed again */
+            }
+        }
+        fclose(f);
+    } else {
+        scan_say(RELEASES " is not on this image.");
+    }
+    /* The rest: unknown files (or ones fetched from xiegu.eu that the list does not have yet), each sum once */
     for (int i = 0; i < n_here; i++) {
         item_t *it;
         bool    seen = false;
@@ -646,16 +523,9 @@ static void *scan_main(void *arg) {
         if (seen || !(it = add_item())) continue;
         snprintf(it->name, sizeof(it->name), "%s", here[i].name);
         snprintf(it->sha, sizeof(it->sha), "%s", here[i].sha);
-        it->ours    = base_file_ours(it->name);
-        it->unknown = !it->ours;
-        it->refused = it->ours;
+        it->unknown = true;
         if (!here[i].ver[0]) {
             it->bad = true;
-            continue;
-        }
-        if (it->refused) {
-            scan_say("%s: REFUSED, it can't be written. Its SHA-256 (%.8s...) is not that of an OpenX6X00 release: "
-                     "another build, or a damaged copy.", it->name, it->sha);
             continue;
         }
         snprintf(path, sizeof(path), BASE_DIR "/%s", here[i].name);
@@ -669,23 +539,37 @@ static void *scan_main(void *arg) {
             json_str(json, "built", it->built, sizeof(it->built));
         }
     }
-    /* The releases the last check found that the list does not have, fetchable: OpenX6X00's own newer than the list's,
-     * and xiegu.eu's, which stay unverified */
+    /* Releases xiegu.eu has that the list does not (the last check): fetchable, unverified */
     if (read_check(json, sizeof(json))) {
-        const char *p;
-        char        v[16], link[160];
-        item_t     *it;
+        char *p = strstr(json, "\"not_in_list\": [");
 
-        for (p = json_array(json, "ours_new"); p && (p = json_next(p, v, sizeof(v)));) {
-            if (!(it = add_new(v))) continue;
-            snprintf(it->name, sizeof(it->name), BASE_OURS_NAME "_%s.xgf", v);
-            it->ours = true;
-        }
-        for (p = json_array(json, "not_in_list"); p && (p = json_next(p, v, sizeof(v)));) {
-            json_str(json, v, link, sizeof(link));
-            if (!link[0] || !(it = add_new(v))) continue;
+        for (p = p ? p + 16 : NULL; p && *p && *p != ']';) {
+            char    v[16], key[40], link[160];
+            item_t *it;
+
+            if (*p != '"') {
+                p++;
+                continue;
+            }
+            size_t l = strcspn(p + 1, "\"");
+            snprintf(v, sizeof(v), "%.*s", (int)(l < sizeof(v) ? l : sizeof(v) - 1), p + 1);
+            p += l + 2;
+            snprintf(key, sizeof(key), "\"%s\": \"", v);
+            char *q = strstr(json, key);
+            link[0] = '\0';
+            if (q) {
+                q += strlen(key);
+                size_t k = strcspn(q, "\"");
+                snprintf(link, sizeof(link), "%.*s", (int)(k < sizeof(link) ? k : sizeof(link) - 1), q);
+            }
+            bool here = false;
+            for (int i = 0; i < n_items; i++)
+                if (!strcmp(items[i].ver, v)) here = true;
+            if (here || !link[0] || !(it = add_item())) continue;
+            snprintf(it->ver, sizeof(it->ver), "%s", v);
+            snprintf(it->built, sizeof(it->built), "new");
             snprintf(it->link, sizeof(it->link), "%s", link);
-            it->unknown = true;
+            it->on_site = it->unknown = true;
         }
     }
     scan_done = true;
@@ -704,36 +588,6 @@ static void scan_start(void) {
         st = ST_IDLE;
         say("(no thread for the look)");
     }
-}
-
-/* Opened for our base (base_update_open_ours), after each look at the files: its file chosen in the list, the newest
- * release first as the list has them, or its row there and a line that the file is not here. Nothing further: Flash
- * asks before it writes */
-static void choose_ours(void) {
-    const item_t *it = NULL, *release = NULL;
-    int           n  = 0;
-
-    if (!n_items) return;                       /* no writer or no list on this image: said by the look */
-    for (int i = 0; i < n_items; i++) {
-        const item_t *o = &items[i];
-
-        if (!o->ours || o->bad || o->refused) continue;
-        if (!release) release = o;
-        if (!o->path[0]) continue;
-        if (!it) it = o;
-        n++;
-    }
-    say("");
-    if (!it) {
-        if (release) sel = release - items;
-        say("No file here is the OpenX6X00 base %s. Get fetches it from GitHub, the releases of "
-            "Guru-RF/X6200-Baseband, when the radio is online; or copy %s to " BASE_DIR ".",
-            release ? release->ver : "", release ? release->name : BASE_OURS_NAME "*.xgf");
-        return;
-    }
-    sel = it - items;
-    if (n > 1) say("%d OpenX6X00 base files are here: the newest is chosen, the MFK takes another.", n);
-    say("Chosen: %s, the OpenX6X00 base %s (its SHA-256 is right). Flash asks before it writes.", it->name, it->ver);
 }
 
 /* ---- the buttons as the state is --------------------------------------------------------------------------------- */
@@ -882,10 +736,9 @@ static void start_flash(void) {
     kmsg_open();
     rx_have = streaming = stream_seen = false;
     snprintf(held, sizeof(held), "%d", getpid());
-    char *argv[11] = {FLASHER, "--flash", armed.path, "--yes", "--held-by", held};
-    int   n        = 6;
+    char *argv[9] = {FLASHER, "--flash", armed.path, "--yes", "--held-by", held};
+    int   n       = 6;
     if (armed.unknown) argv[n++] = "--unknown-ok";
-    if (armed.ours) argv[n++] = "--list", argv[n++] = OURS_LIST;    /* a release its own list does not have yet */
     if (recover) argv[n++] = "--recover";
     argv[n] = NULL;
     if (!run(CH_FLASH, argv)) {
@@ -1006,7 +859,6 @@ static void timer_cb(lv_timer_t *t) {
             pthread_join(scan_thread, NULL);
             scan_started = false;
             st = ST_IDLE;
-            if (for_ours) choose_ours();
             check_summary();
             list_show();
             head_show(NULL);
@@ -1085,13 +937,8 @@ static void get_cb(button_data_t *b) {
     st = ST_BUSY;
     log_open();
     say("");
-    if (it->ours) {
-        say("--- fetching OpenX6X00's own base %s from GitHub, the releases of Guru-RF/X6200-Baseband: %s, kept only "
-            "when its SHA-256 is right", it->ver, it->name);
-    } else {
-        say("--- fetching base %s from xiegu.eu: Xiegu's update streamed, only the base file kept (about two thirds of "
-            "its 370 MB come down: some minutes)", it->ver);
-    }
+    say("--- fetching base %s from xiegu.eu: Xiegu's update streamed, only the base file kept (about two thirds of "
+        "its 370 MB come down: some minutes)", it->ver);
     char *argv_v[] = {FETCHER, "get", it->ver, "--out", BASE_DIR, NULL};
     char *argv_u[] = {FETCHER, "get", "--url", it->link, "--out", BASE_DIR, NULL};
     if (!run(CH_GET, it->link[0] ? argv_u : argv_v)) st = ST_IDLE;
@@ -1104,7 +951,7 @@ static void check_cb(button_data_t *b) {
     if (!idle()) return;
     st = ST_BUSY;
     say("");
-    say("--- checking xiegu.eu's downloads page, and OpenX6X00's own releases on GitHub");
+    say("--- checking xiegu.eu's downloads page");
     char *argv[] = {FETCHER, "check", "--out", BASE_DIR, NULL};
     if (!run(CH_CHECK, argv)) st = ST_IDLE;
     buttons_as_state();
@@ -1268,7 +1115,6 @@ static void destruct_cb(void) {
         st = ST_IDLE;
     }
     if (st == ST_SCAN || st == ST_ARMED || st == ST_ARMED_UNKNOWN) st = ST_IDLE;
-    for_ours = false;
     lv_group_remove_obj(dialog.obj);
     body = head = list = scroll = label = NULL;
     /* A write done or failed keeps the base lent (it switches the radio off, or wants Recover) */
@@ -1276,13 +1122,4 @@ static void destruct_cb(void) {
         say("(the window closed; the base stays lent until the radio is switched off)");
         log_sync();
     }
-}
-
-void base_update_open_ours(void) {
-    main_screen_open_dialog(&dialog);
-    for_ours = true;                            /* its look at the files goes on still (timer_cb) */
-}
-
-bool base_update_flashing(void) {
-    return st == ST_FLASHING || lent;
 }

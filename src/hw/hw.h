@@ -127,7 +127,7 @@ typedef enum {
     HW_QSK_TIME,
     HW_KEY_RATIO_F,
     HW_CW_PEAK,
-    HW_CW_PEAK_Q,       /* the X6100: 1 to 16; the X6200: in tenths, 10 to 100 */
+    HW_CW_PEAK_Q,
     HW_AGC_HANG,
     HW_AGC_KNEE,
     HW_AGC_SLOPE,
@@ -160,9 +160,6 @@ void hw_start(void);
 /* The base's calibration block (pa_bias.h) as it was before this run wrote to the base, read by hw_control_init;
  * its length in *len. NULL: not read */
 const uint8_t *hw_cal_block(size_t *len);
-/* Whose firmware the base runs, as the reads since hw_start() told so far (RADIO_BASE_LOOKING: not settled). Nothing
- * goes to the base for it. Any thread */
-radio_base_kind_t hw_base_kind(void);
 #endif
 
 radio_base_ver_t hw_base_ver(void);
@@ -184,6 +181,15 @@ bool hw_vfo_set_mode(radio_vfo_t vfo, radio_mode_t mode);
 void hw_vfo_set_agc(radio_vfo_t vfo, radio_agc_t agc);
 void hw_vfo_set_att(radio_vfo_t vfo, bool on);
 void hw_vfo_set_pre(radio_vfo_t vfo, bool on);
+
+/* The AGC mode the active VFO is on. rx_demod.cpp's audio ramp reads it: fast and slow set
+ * its pace, off freezes it (the front end then pins a manual gain) */
+radio_agc_t hw_agc_mode(void);
+
+/* The front-end gain applied now, tenths of a dB above the gain the S-meter's offset was
+ * measured at; 0 when the base's gain never moves (the X6100, the X6200, the stub). dsp.cpp
+ * takes it off the S-meter, which then reads the band and not the front end */
+int32_t hw_rf_gain_db10(void);
 
 void hw_poweroff(void);
 /* The whole settings block to the base again; false: it did not get through */

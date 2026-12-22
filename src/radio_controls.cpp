@@ -36,8 +36,11 @@ static const struct {
     Parameter<int32_t> *p;
     int32_t             step;
     const char         *fmt;
+    const char         *(*text)(int32_t);   /* not null: the value reads as this text, not through fmt's %i */
 } int_steps[] = {
-    {CTRL_RFG, &cfg_sm.p_rfgain, BOARD_RFG_STEP, "RF gain: %i"},
+    /* The SBC's RF gain walks the tuner's own table, so the value reads in dB (board.h's
+     * rf_gain_text(), the same list hw_rtlsdr.c applies); the X6100/X6200's is a percent */
+    {CTRL_RFG, &cfg_sm.p_rfgain, BOARD_RFG_STEP, "RF gain: %s", rf_gain_text},
     {CTRL_WEFAX_ALIGN, &cfg_sm.p_wefax_align, 1, "WEFAX Align: %i"},     /* WEFAX app: picture shift */
     {CTRL_WEFAX_TILT, &cfg_sm.p_wefax_tilt, 1, "WEFAX Tilt: %i"},        /* and slant */
     {CTRL_SQL, &cfg_sm.p_squelch, BOARD_SQL_STEP, "Voice SQL: %i"},
@@ -46,9 +49,7 @@ static const struct {
     {CTRL_KEY_TONE, &cfg_sm.p_key_tone, BOARD_KEY_TONE_STEP, "Key tone: %i Hz"},
     {CTRL_KEY_VOL, &cfg_sm.p_key_vol, BOARD_KEY_VOL_STEP, "Key volume: %i"},
     {CTRL_QSK_TIME, &cfg_sm.p_qsk_time, BOARD_QSK_TIME_STEP, "QSK time: %i ms"},
-#ifndef BOARD_X6200     /* there in tenths: controls_encoder_update() */
     {CTRL_CW_PEAK_Q, &cfg_sm.p_cw_peak_q, BOARD_CW_PEAK_Q_STEP, "CW peak Q: %i"},
-#endif
     {CTRL_RIT, &cfg_sm.p_rit, BOARD_RIT_STEP, "RIT: %+i"},
     {CTRL_XIT, &cfg_sm.p_xit, BOARD_XIT_STEP, "XIT: %+i"},
     {CTRL_DNF_CENTER, &cfg_sm.p_dnf_center, BOARD_DNF_CENTER_STEP, "DNF center: %i Hz"},
@@ -57,6 +58,8 @@ static const struct {
     {CTRL_NB_WIDTH, &cfg_sm.p_nb_width, BOARD_NB_WIDTH_STEP, "NB width: %i"},
     {CTRL_NR_LEVEL, &cfg_sm.p_nr_level, BOARD_NR_LEVEL_STEP, "NR level: %i"},
     {CTRL_WF_REF, &cfg_sm.p_waterfall_ref, BOARD_WF_REF_STEP, "Waterfall ref: %+i dB"},
+    {CTRL_WF_SPEED, &cfg_sm.p_waterfall_speed, 1, "Waterfall speed: %i/10"},
+    {CTRL_GAIN_TRIM, &cfg_sm.p_gain_trim, 1, "Fine gain: %+i dB"},
     {CTRL_WF_3D_DEPTH, &cfg_sm.p_wf_3d_depth, 4, "3D depth: %i traces"},
     {CTRL_WF_3D_TILT, &cfg_sm.p_wf_3d_tilt, 1, "3D tilt: %i"},
     {CTRL_WF_3D_FLOOR, &cfg_sm.p_wf_3d_floor, 2, "3D floor: +%i"},
@@ -123,7 +126,17 @@ static int32_t filter_high_step() {
 /* A detent of the width: in WFM, both sides of the dial (#283), the edge's 50 Hz on each side, so 16 kHz down to
  * 10 kHz is 60 detents and not 300 */
 static int32_t filter_bw_step() {
-    return cfg_sm.cp_cur_mode.get() == radio_mode_wfm ? 100 : BOARD_FILTER_BW_STEP;
+    int32_t mode = cfg_sm.cp_cur_mode.get();
+    if (mode == radio_mode_wfm) {
+        /* 100 Hz while the width is a dial's worth (to 20 kHz); past that the SBC port goes to 150 kHz and
+         * 100 Hz would be 1500 detents to sweep, so the step grows 5x there and the sweep stays 160 turns */
+        return cfg_sm.cp_cur_filter_bw.get() < 20000 ? 100 : 500;
+    }
+#ifdef BOARD_RTLSDR
+    /* NFM here is cut out of the IQ, so its width is 100 Hz a detent to a 12.5 kHz channel (63 turns) */
+    if (mode == radio_mode_nfm) return 100;
+#endif
+    return BOARD_FILTER_BW_STEP;
 }
 
 /* One step round a setting of n values (0 .. n-1) */
@@ -140,7 +153,11 @@ static int32_t cycle(Parameter<int32_t> &p, int32_t n, int32_t diff) {
 static bool from_table(cfg_ctrl_t ctrl, int32_t diff, char *buf, size_t size) {
     for (auto &s : int_steps) {
         if (s.ctrl == ctrl) {
-            snprintf(buf, size, s.fmt, turn(*s.p, diff, s.step));
+            int32_t v = turn(*s.p, diff, s.step);
+            if (s.text)
+                snprintf(buf, size, s.fmt, s.text(v));
+            else
+                snprintf(buf, size, s.fmt, v);
             return true;
         }
     }
@@ -184,20 +201,11 @@ static bool if_shift_supported() {
     return (radio_caps() & HW_CAP_IF_SHIFT) != 0;
 }
 
-/* The CW peak: not on an X6200 with Xiegu's base */
-static bool cw_peak_supported() {
-    return (radio_caps() & HW_CAP_CW_PEAK) != 0;
-}
-
 bool controls_encoder_update(cfg_ctrl_t ctrl, int32_t diff, std::string &msg) {
     char  *buf  = msg.data();
     size_t size = msg.capacity();
     int32_t i;
 
-    if ((ctrl == CTRL_CW_PEAK_ON || ctrl == CTRL_CW_PEAK_Q) && !cw_peak_supported()) {
-        msg_update_text_fmt("CW peak is not supported");
-        return false;
-    }
     if (from_table(ctrl, diff, buf, size)) {
         return true;
     }
@@ -206,13 +214,13 @@ bool controls_encoder_update(cfg_ctrl_t ctrl, int32_t diff, std::string &msg) {
             snprintf(buf, size, "Volume: %i", radio_change_vol(diff));
             break;
 
-        case CTRL_SPECTRUM_FACTOR:      /* zoom x1 x2 x4 x8: a step doubles or halves it */
+        case CTRL_SPECTRUM_FACTOR:      /* zoom x1 x2 x4 x8 x16: a step doubles or halves it (the span follows: BOARD_SPAN_HZ / zoom) */
             i = cfg_sm.p_mode_zoom.get();
             if (diff) {
                 cfg_sm.p_mode_zoom.set(diff > 0 ? i << diff : i >> -diff);
                 i = cfg_sm.p_mode_zoom.get();
             }
-            snprintf(buf, size, "Zoom: x%i", i);
+            snprintf(buf, size, "Zoom: x%i (%g kHz)", i, BOARD_SPAN_HZ / 1000.0 / i);
             break;
 
         case CTRL_COMP:
@@ -311,13 +319,6 @@ bool controls_encoder_update(cfg_ctrl_t ctrl, int32_t diff, std::string &msg) {
             snprintf(buf, size, "Brightness: %s", backlight_normal_text());
             break;
 
-#ifdef BOARD_X6200
-        case CTRL_CW_PEAK_Q:    /* 0.1 a detent */
-            snprintf(buf, size, "CW peak Q: %0.1f",
-                     turn(cfg_sm.p_cw_peak_q, diff, BOARD_CW_PEAK_Q_STEP) / (float)BOARD_CW_PEAK_Q_DIV);
-            break;
-#endif
-
         case CTRL_IF_SHIFT:
             if (if_shift_supported()) {
                 snprintf(buf, size, "IF shift: %i Hz", turn(cfg_sm.p_band_if_shift, diff, 100));
@@ -335,8 +336,7 @@ bool controls_encoder_update(cfg_ctrl_t ctrl, int32_t diff, std::string &msg) {
 
 /* The next control (dir > 0) or the one before bound to this knob, round the list;
  * dir 0: this one if it is bound, else the next. The cluster items are on the MFK while
- * the cluster column is shown, whatever the binds say; the CW peak's are left out where the
- * base has none */
+ * the cluster column is shown, whatever the binds say */
 cfg_ctrl_t controls_encoder_get_next(encoder_binds_t encoder, cfg_ctrl_t current, int16_t dir) {
     std::string binds = cfg_sm.p_encoder_bind.get();
     size_t      n     = binds.size();
@@ -344,9 +344,6 @@ cfg_ctrl_t controls_encoder_get_next(encoder_binds_t encoder, cfg_ctrl_t current
     auto bound = [&](size_t c) {
         if (c == CTRL_CLUSTER || c == CTRL_CLUSTER_ORDER || c == CTRL_CLUSTER_BANDS || c == CTRL_CLUSTER_MODES) {
             return encoder == ENCODER_BIND_MFK && cfg_sm.p_cluster_column.get();
-        }
-        if ((c == CTRL_CW_PEAK_ON || c == CTRL_CW_PEAK_Q) && !cw_peak_supported()) {
-            return false;
         }
         return binds[c] == encoder;
     };
@@ -422,7 +419,7 @@ void controls_toggle_wf_3d(button_data_t *data) {
     flip(cfg_sm.p_wf_3d);
 }
 
-/* Span +/- buttons: wider span = lower zoom (1/2/4/8) */
+/* Span +/- buttons: wider span = lower zoom (1/2/4/8/16) */
 void controls_span_wider(button_data_t *data) {
     cfg_sm.p_mode_zoom.set(cfg_sm.p_mode_zoom.get() >> 1);
 }

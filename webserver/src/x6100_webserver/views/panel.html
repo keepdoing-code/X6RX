@@ -218,6 +218,7 @@ body.app h2, body.app #intro, body.app #intro-away { display:none; }
         <button class="b lvl" data-lvl="vol"><i data-d="-1">−</i><span><small>VOL</small><span>--</span></span><i data-d="1">+</i></button>
         <button class="b lvl" data-lvl="sql"><i data-d="-1">−</i><span><small>SQL</small><span>--</span></span><i data-d="1">+</i></button>
         <button class="b lvl" data-lvl="rfg"><i data-d="-1">−</i><span><small>RF GAIN</small><span>--</span></span><i data-d="1">+</i></button>
+        <button class="b lvl" data-lvl="trim"><i data-d="-1">−</i><span><small>FINE GAIN</small><span>--</span></span><i data-d="1">+</i></button>
         <button class="b lvl" data-lvl="pwr"><i data-d="-1">−</i><span><small>POWER</small><span>--</span></span><i data-d="1">+</i></button>
         <button class="b" id="b-filter"><small>FILTER</small><span>--</span></button>
       </div>
@@ -432,7 +433,7 @@ body.app h2, body.app #intro, body.app #intro-away { display:none; }
     const s = Object.assign({}, state);
     Object.keys(want).forEach(function(k) { s[k] = want[k].v; });
     $("#freq").text(fmtFreq(s.freq)).toggleClass("locked", !!s.lock).toggleClass("pend", !!want.freq).attr("title", want.freq ? "Asked for, the radio has not confirmed it yet (it is on " + fmtFreq(state.freq) + ")" : "Tap: type a frequency");
-    ["vol", "sql", "rfg", "pwr"].forEach(function(k) { $('[data-lvl="' + k + '"]').toggleClass("pend", !!want[k]); });
+    ["vol", "sql", "rfg", "trim", "pwr"].forEach(function(k) { $('[data-lvl="' + k + '"]').toggleClass("pend", !!want[k]); });
     $("#c-band").text(bandOf(s.freq) + " " + MODES[s.mode]).toggleClass("on", true);
     $("#c-vfo").text(s.vfo ? "B" : "A");
     $("#c-bat").text(s.bat + "%").toggle(s.bat >= 0);
@@ -446,6 +447,7 @@ body.app h2, body.app #intro, body.app #intro-away { display:none; }
     ["pre", "att", "nb", "nr", "atu"].forEach(function(k) { $("#b-" + k).toggleClass("on", !!s[k]); });
     $('[data-lvl="vol"] span span').text(s.vol); $('[data-lvl="sql"] span span').text(s.sql);
     $('[data-lvl="rfg"] span span').text(s.rfg); $('[data-lvl="pwr"] span span').text(s.pwr.toFixed(1) + " W");
+    $('[data-lvl="trim"] span span').text((s.trim > 0 ? "+" : "") + s.trim + " dB");
     $("#b-filter span").text(fmtFilter(s));
     if (ptt) ptt.radioTx(!!s.tx);
     if (xtune) xtune.radio(!!state.tune, state.tune_s);     /* TUNE for an external tuner, as the radio has it */
@@ -646,7 +648,7 @@ body.app h2, body.app #intro, body.app #intro-away { display:none; }
     showState();
   }
   function roundStep(hz) { const st = Math.min(state ? state.step : 100, 5000); return Math.round(hz / st) * st; }   /* a tap or drag: to 5 kHz at most, with 10-100 kHz steps too (#234) */
-  function zoomTo(z) { z = Math.max(1, Math.min(8, z)); if (state && z !== state.zoom) set("zoom", z); }
+  function zoomTo(z) { z = Math.max(1, Math.min(16, z)); if (state && z !== state.zoom) set("zoom", z); }
   pan.addEventListener("pointerdown", function(e) {
     e.preventDefault(); pan.setPointerCapture(e.pointerId);
     ptrs.set(e.pointerId, {x: e.clientX, y: e.clientY});
@@ -755,7 +757,9 @@ body.app h2, body.app #intro, body.app #intro-away { display:none; }
 
   /* ---- Controls ---- */
   const LVL = {vol: {min: 0, max: 55, step: 1, fmt: function(v) { return v; }}, sql: {min: 0, max: 100, step: 1, fmt: function(v) { return v; }},
-               rfg: {min: 0, max: 100, step: 1, fmt: function(v) { return v; }}, pwr: {min: 0.1, max: 10, step: 0.1, fmt: function(v) { return v.toFixed(1) + " W"; }}};
+               rfg: {min: 0, max: 100, step: 1, fmt: function(v) { return v; }},
+               trim: {min: -20, max: 20, step: 1, fmt: function(v) { return (v > 0 ? "+" : "") + v + " dB"; }},
+               pwr: {min: 0.1, max: 10, step: 0.1, fmt: function(v) { return v.toFixed(1) + " W"; }}};
   /* A level, shown as asked until the radio confirms it (want, above) */
   function lvlSend(name, v) {
     if (!state || !mayAct()) return;
@@ -780,7 +784,7 @@ body.app h2, body.app #intro, body.app #intro-away { display:none; }
   document.querySelectorAll(".b.tg").forEach(function(el) { el.addEventListener("click", function() { if (state) set(el.dataset.set, state[el.dataset.set] ? 0 : 1); }); });
   $("#b-mode").on("click", function() { if (state) popList("Mode", MODES.slice(0, nModes).map(function(m, i) { return {t: m, v: i}; }), state.mode, function(v) { set("mode", v); }); });
   $("#b-step").on("click", function() { if (state) popList("Tuning step", STEPS.map(function(s) { return {t: fmtStep(s), v: s}; }), state.step, function(v) { set("step", v); }); });
-  $("#b-zoom").on("click", function() { if (state) zoomTo(state.zoom >= 8 ? 1 : state.zoom * 2); });
+  $("#b-zoom").on("click", function() { if (state) zoomTo(state.zoom >= 16 ? 1 : state.zoom * 2); });
   $("#b-agc").on("click", function() { if (state) popList("AGC", AGCS.map(function(a, i) { return {t: a, v: i}; }), state.agc, function(v) { set("agc", v); }); });
   $("#b-vfo").on("click", function() { set("vfo", 1); });
   $("#b-lock").on("click", function() { if (state) set("lock", ("ulock" in state ? state.ulock : state.lock) ? 0 : 1); });

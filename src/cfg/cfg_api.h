@@ -112,6 +112,7 @@ extern ParamInt         *cfg_cluster_column;     // p_cluster_column
 extern ParamInt         *cfg_cluster_order;      // p_cluster_order
 extern ParamInt         *cfg_cluster_all_bands;  // p_cluster_all_bands
 extern ParamInt         *cfg_waterfall_ref;      // p_waterfall_ref
+extern ParamInt         *cfg_gain_trim;          // p_gain_trim (fine gain trim, SDR boards)
 extern ParamInt         *cfg_smeter_cal;         // p_band_smeter_cal (current band)
 extern ParamInt         *cfg_smeter_pre;         // p_smeter_pre
 extern ParamInt         *cfg_smeter_att;         // p_smeter_att (X6200: p_band_smeter_att, current band, on a supply)
@@ -127,10 +128,6 @@ extern ParamInt         *cfg_wf_3d_floor;        // p_wf_3d_floor
 extern ParamInt         *cfg_wf_3d_peak;         // p_wf_3d_peak
 extern ParamInt         *cfg_wf_3d_glide;        // p_wf_3d_glide
 extern ParamInt         *cfg_wf_3d_range;        // p_wf_3d_range
-extern ParamInt         *cfg_wf_closeup;         // p_wf_closeup
-
-/* The close-up's span for a p_wf_closeup value: 0 (off), 2000, 5000, 10000 Hz */
-uint32_t wf_closeup_span_hz(int32_t v);
 extern ParamText        *cfg_encoder_bind;       // p_encoder_bind
 extern ParamInt         *cfg_power_display;      // p_power_display
 extern ParamInt         *cfg_callsign_show;      // p_callsign_show: the callsign on the main screen (#292)
@@ -181,20 +178,7 @@ extern ParamInt *cfg_dmr_tg;         // p_dmr_tg
 extern ParamInt *cfg_field_boot;     // p_field_boot
 extern ParamInt *cfg_field_respot;   // p_field_respot
 extern ParamInt *cfg_voice_msg_gain; // p_voice_msg_gain
-extern ParamInt *cfg_bt_mic_gain; // p_bt_mic_gain
-extern ParamInt *cfg_bt_mic_agc; // p_bt_mic_agc
-extern ParamInt *cfg_bt_mic_agc_t; // p_bt_mic_agc_t
-extern ParamInt *cfg_bt_mic_eq; // p_bt_mic_eq
-extern ParamInt *cfg_bt_mic_eq_bass; // p_bt_mic_eq_bass
-extern ParamInt *cfg_bt_mic_eq_mid; // p_bt_mic_eq_mid
-extern ParamInt *cfg_bt_mic_eq_treble; // p_bt_mic_eq_treble
-extern ParamInt *cfg_bt_mic_eq_overs; // p_bt_mic_eq_overs
-extern ParamInt *cfg_bt_btn_ptt; // p_bt_btn_ptt
-extern ParamInt *cfg_bt_btn_ptt_s; // p_bt_btn_ptt_s
-extern ParamInt *cfg_bt_rx_eq; // p_bt_rx_eq
-extern ParamInt *cfg_bt_rx_eq_bass; // p_bt_rx_eq_bass
-extern ParamInt *cfg_bt_rx_eq_mid; // p_bt_rx_eq_mid
-extern ParamInt *cfg_bt_rx_eq_treble; // p_bt_rx_eq_treble
+extern ParamInt *cfg_bt_mic_gain;    // p_bt_mic_gain
 // Spoken feedback (voice.cpp)
 extern ParamInt *cfg_voice_mode;     // p_voice_mode: 0 Off, 1 screen dark, 2 Always
 extern ParamInt *cfg_voice_lang;     // p_voice_lang: voice_item[]

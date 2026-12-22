@@ -10,12 +10,25 @@
 
 #pragma once
 
+#include <stdio.h>   /* rf_gain_text() formats with snprintf */
+#include <stdint.h>  /* and takes an int32_t */
+
 /* The panel, landscape. BOARD_FB_ROTATE_90 says whether the framebuffer is
  * portrait and needs a 90° blit (X6100/X6200: yes). A landscape framebuffer
  * sets it to 0; fbdev then copies without rotating. DRM still needs 1
  * (waterfall/Walkie planes); drm_init() falls back to fbdev when it is 0. */
 #define BOARD_DISP_W        800
 #define BOARD_DISP_H        480
+#ifdef BOARD_RTLSDR
+/* The SBC's panel is landscape HDMI (5", capacitive): no 90° blit, fbdev copies it as it is,
+ * and drm_init() falls back to fbdev - the normal path for that screen */
+#define BOARD_FB_ROTATE_90  0
+/* The IQ span at zoom 1: hw_rtlsdr's stream is 256 kS/s, +-128 kHz. The X6100's and the
+ * X6200's base send +-50 kHz of IQ (the X6200's own PSD has its own span) */
+#define BOARD_SPAN_HZ       256000
+#else
+#define BOARD_SPAN_HZ       100000
+#endif
 #ifndef BOARD_FB_ROTATE_90
 #define BOARD_FB_ROTATE_90  1
 #endif
@@ -53,18 +66,61 @@
 #endif
 #define BOARD_PWR_MAX_BAT   5.0f
 
-/* The rest of the radio's ranges. The same on the X6100 and the X6200; the settings manager reads them. */
+/* The rest of the radio's ranges. The same on the X6100 and the X6200 (the RF gain is the
+ * exception: on the SBC it walks the tuner's own discrete table, below); the settings manager reads them. */
 #define BOARD_PWR_MIN       0.1f        /* PWR and the external tuner's TUNE power */
 #define BOARD_SQL_MAX       100
-#define BOARD_RFG_MAX       100
+#ifdef BOARD_RTLSDR
+/* The RF gain on the SBC is the R828D's own table, step for step: 0 leaves the tuner's AGC
+ * to run, 1..BOARD_RFG_MAX walks the table hw_rtlsdr.c applies by index. The size is the
+ * 29 steps rtlsdr_get_tuner_gains() lists for the V4's tuner (0.0…49.6 dB, measured on it);
+ * a dongle with a shorter table stops at its own ceiling (rfg_to_gain clamps) */
+#define BOARD_RFG_MAX       29
+#define BOARD_RFG_DEFAULT   18          /* ~33 dB: the step nearest the old 63/100's */
+#else
+#define BOARD_RFG_MAX       100         /* the X6100/X6200's RF gain is a 0..100 percent */
+#define BOARD_RFG_DEFAULT   63
+#endif
 #define BOARD_RIT_MAX       1500
 #define BOARD_XIT_MAX       1500
 #define BOARD_MIC_MAX       50
 #define BOARD_NB_MAX        100
 #define BOARD_HF_MIN_HZ     100000      /* upstream f6c97fa */
+#ifdef BOARD_RTLSDR
+#define BOARD_HF_MAX_HZ     1766000000  /* the V4's R828D tunes 24 MHz-1.766 GHz; HF below that through its upconverter */
+#else
 #define BOARD_HF_MAX_HZ     55000000
+#endif
 #define BOARD_KEY_SPEED_MIN 5           /* KEY Speed (KEY > Speed), WPM: TCI's speed commands and the speed steps */
 #define BOARD_KEY_SPEED_MAX 50          /* of a TCI text keep to it too */
+
+/* What the RF gain setting reads: on the SBC the setting is the tuner's table index, so the
+ * value is written in dB — the same list hw_rtlsdr.c walks when it sets the tuner (0 = Auto,
+ * the AGC runs); the X6100/X6200's 0..100 percent reads as the number it is */
+#ifdef BOARD_RTLSDR
+static inline const char *rf_gain_text(int32_t v) {
+    static const int db10[] = {   /* the R828D's gain steps, tenths of a dB, as rtlsdr_get_tuner_gains() lists them */
+        0, 9, 14, 27, 37, 77, 87, 125, 144, 157, 166, 197, 207, 229, 254, 280,
+        297, 328, 338, 364, 372, 386, 402, 421, 434, 439, 445, 480, 496
+    };
+    static char buf[16];
+    int n = (int)(sizeof db10 / sizeof db10[0]);
+
+    if (v <= 0)
+        return "Auto";
+    if (v > n)
+        v = n;
+    int d = db10[v - 1];
+    snprintf(buf, sizeof buf, "%i.%i dB", d / 10, d % 10);
+    return buf;
+}
+#else
+static inline const char *rf_gain_text(int32_t v) {
+    static char buf[8];
+    snprintf(buf, sizeof buf, "%i", (int)v);
+    return buf;
+}
+#endif
 
 /* Knob / encoder steps: the knob tables in radio_controls.cpp read these, and the PWR and TUNE power settings round
  * to BOARD_PWR_STEP. Same on the X6100 and the X6200 today. The settings keep PWR and TUNE power in tenths of a watt,
@@ -86,20 +142,12 @@
 #define BOARD_QSK_TIME_STEP         10
 #define BOARD_KEY_RATIO_STEP        0.1f
 #define BOARD_CW_DECODER_SNR_STEP   0.1f
-#define BOARD_CW_PEAK_Q_STEP        1           /* in the setting's own unit, below: 0.1 on the X6200 */
+#define BOARD_CW_PEAK_Q_STEP        1
 #define BOARD_DNF_CENTER_STEP       50
 #define BOARD_DNF_WIDTH_STEP        5
 #define BOARD_WF_REF_STEP           1
 #define BOARD_FILTER_LOW_STEP       10
 #define BOARD_FILTER_BW_STEP        20
-
-/* The CW peak's Q is its setting (cfg_cw_peak_q) divided by this: a whole number, 1 to 16, on the X6100; in tenths, 10
- * to 100 for Q 1.0 to 10.0, on the X6200, whose base takes it so (hw/x6200/ext_page.h) */
-#ifdef BOARD_X6200
-#define BOARD_CW_PEAK_Q_DIV         10
-#else
-#define BOARD_CW_PEAK_Q_DIV         1
-#endif
 
 /* The low-battery power-off (bat_watch.c), the battery's voltage in 0.1 V: from there "Low battery! Turning off in
  * 30s.", then the charger set back On, the save and the radio off. The X6100 runs to 6.0 V, as it always did. The
@@ -148,7 +196,24 @@
 #define BOARD_BT_DONGLE     1
 #endif
 
-#ifdef HOST_BUILD
+#ifdef BOARD_RTLSDR
+/* The SBC (cmake -DSBC_BUILD=ON -DHW_BACKEND=rtlsdr): the dongle is the receiver, the GUI takes
+ * its input from the USB keyboard and the touch screen (evdev), and the sound from PulseAudio's
+ * defaults. None of the radio's devices; BOARD_DATA comes from the build (/mnt/data) */
+#define BOARD_DEV_KEYPAD    NULL
+#define BOARD_DEV_MAIN      NULL
+#define BOARD_DEV_VOL       NULL
+#define BOARD_DEV_MFK       NULL
+#define BOARD_DEV_POWER     NULL
+#define BOARD_PA_SINK       NULL                    /* PulseAudio's defaults */
+#define BOARD_PA_SOURCE     NULL
+#define BOARD_MIXER_PLAY    NULL                    /* no codec levels to set */
+#define BOARD_MIXER_REC     NULL
+#define BOARD_CAT_DEV       NULL
+#define BOARD_RTC_DEV       "/dev/null"
+#define BOARD_NAME          "rtl-sdr"
+#define BOARD_NAME_LOWER    "x6100"                 /* kept: the WSJT-X/TCI ecosystem knows the radio by it */
+#elif defined(HOST_BUILD)
 /* The GUI on a PC (cmake -DHOST_BUILD=ON): an SDL window for the panel, the stub radio, and the
  * front keys and knobs as FIFOs under the data directory that host/host_panel.c writes the PC's
  * keys and mouse wheel into, in the devices' own event format (so the drivers and the browser

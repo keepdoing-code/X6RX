@@ -38,6 +38,7 @@
 #include "dsp.h"
 #include "util.h"
 #include "key_input.h"
+#include "touch_input.h"
 #include "paddle_keyer.h"
 #include "front_keys.h"
 #include "params/params.h"
@@ -54,7 +55,6 @@
 #include "cfg_socket.h"
 #include "cpu_power.h"
 #include "clock.h"
-#include "clock_sync.h"
 #include "btaudio.h"
 #include "rtty.h"
 #include "screen_light.h"
@@ -73,7 +73,6 @@
 #include "card_space.h"
 #include "ghostnet.h"
 #ifdef BOARD_X6200
-#include "base_notice.h"
 #include "dialog_base_update.h"
 #endif
 #include "meteo_alerts.h"
@@ -215,6 +214,7 @@ static void inputs_open(void) {
     host_panel_inputs();    /* the PC's keyboard, instead of a USB one found by itself */
 #else
     keyboard_init();
+    touch_input_init();    /* the board's touch panel, if there is one: taps as an LVGL pointer */
 #endif
     keypad_t *keys = keypad_init(BOARD_DEV_KEYPAD), *power = keypad_init(BOARD_DEV_POWER);
 
@@ -223,18 +223,29 @@ static void inputs_open(void) {
     vol = rotary_init(BOARD_DEV_VOL);
     mfk = encoder_init(BOARD_DEV_MFK);
 
+    if (!vol) {
+        /* The SBC has no VOL knob: keep a state-only device (fd -1, so it is never woken on) so that
+         * the code that reads vol->state (vol_control.cpp, screen_main.c) does not crash on NULL */
+        static rotary_t vol_state_only = {.fd = -1};
+
+        vol = &vol_state_only;
+    }
+
     /* A key or a knob wakes the GUI loop at once (gui_wake.h) */
     if (keys) gui_wake_add_fd(keys->fd);
     if (power) gui_wake_add_fd(power->fd);
     if (vol) gui_wake_add_fd(vol->fd);
     if (mfk) gui_wake_add_fd(mfk->fd);
 
-    /* VOL turns are keys to the focused widget: the value, or the choice of what it controls */
-    vol->left[VOL_STATE_EDIT]    = KEY_VOL_LEFT_EDIT;
-    vol->right[VOL_STATE_EDIT]   = KEY_VOL_RIGHT_EDIT;
-    vol->left[VOL_STATE_SELECT]  = KEY_VOL_LEFT_SELECT;
-    vol->right[VOL_STATE_SELECT] = KEY_VOL_RIGHT_SELECT;
-    vol->state                   = VOL_STATE_EDIT;
+    /* VOL turns are keys to the focused widget: the value, or the choice of what it controls.
+     * The SBC has no VOL knob (board.h's BOARD_DEV_VOL is NULL): rotary_init returned NULL */
+    if (vol) {
+        vol->left[VOL_STATE_EDIT]    = KEY_VOL_LEFT_EDIT;
+        vol->right[VOL_STATE_EDIT]   = KEY_VOL_RIGHT_EDIT;
+        vol->left[VOL_STATE_SELECT]  = KEY_VOL_LEFT_SELECT;
+        vol->right[VOL_STATE_SELECT] = KEY_VOL_RIGHT_SELECT;
+        vol->state                   = VOL_STATE_EDIT;
+    }
 
 #ifdef BOARD_DEV_MFK_INNER
     /* The inner ring of the MFK knob chooses what the MFK controls, in every state (the stock
@@ -366,11 +377,10 @@ static void services_start(void) {
     ghostnet_init();             /* the reminder before a GhostNet net, when the operator turned it on */
     meteo_alerts_init();         /* APP > Weather > Notices: off by default */
 #ifdef BOARD_X6200
-    base_update_watch_init();    /* a newer base firmware, Xiegu's or ours (the daily check): said once per version */
+    base_update_watch_init();    /* a newer base firmware on xiegu.eu (the daily check): said once per version */
 #endif
     lv_timer_set_repeat_count(lv_timer_create(settings_note_cb, 3000, NULL), 1);
     lv_timer_set_repeat_count(lv_timer_create(update_notice_cb, 4000, NULL), 1);
-    clock_sync_start_check();
     if (radio_caps() & HW_CAP_TEST_BASE) {
         lv_timer_set_repeat_count(lv_timer_create(test_base_note_cb, 13000, NULL), 1);
     }
@@ -543,9 +553,6 @@ int main(void) {
     dialog_field_qrz_start();
     dialog_field_wrl_start();
     first_start_init();     /* a new card or a settings reset: the guide, once the screen is up */
-#ifdef BOARD_X6200
-    base_notice_init();     /* a base that is not OpenX6X00's: said once a start, after the guide */
-#endif
     /* Spoken feedback (voice.cpp): no window of this GUI announces itself, so the helper that reads focus
      * changes, messages and F-key presses is on everywhere (it says nothing with speech Off, and nothing on the air) */
     voice_auto_set(true);

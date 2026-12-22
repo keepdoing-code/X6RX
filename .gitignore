@@ -1,0 +1,37 @@
+# macOS
+.DS_Store
+
+# Build outputs (локальные сборки не должны попадать в git)
+build/
+build-*/
+*.img
+*.img.xz
+*.o
+*.a
+
+# Docker/build артефакты проекта
+track-a/out/
+.brhome/
+
+# Временные файлы
+*.log
+*.bak
+*~
+
+# Локальные образы/данные и чужие клоны (репозиторий хранит только X6RX)
+fw/
+out/
+.claude/
+.idea/
+.vscode/
+__pycache__/
+*.pyc
+*.so
+*.so.*
+*.dylib
+*.dSYM/
+_build/
+build_test/
+
+# Эталонные журналы тестов — исходные данные, а не логи запуска.
+!tools/winlink/fixtures/*.log

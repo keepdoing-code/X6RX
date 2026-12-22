@@ -42,7 +42,6 @@
 #define MARGIN      28          /* the position and the reference stay that far inside the edges */
 #define DARKEN      LV_OPA_40   /* the photographs under the markers */
 #define ME_COLOR    0x78beff    /* the radio's position, apart from the theme's reds and greens */
-#define OWN_COLOR   0xff9100    /* our own places, the amber of the Field Operations page */
 
 static const int levels[] = {17, 15, 13};
 #define NLEVELS (int)(sizeof(levels) / sizeof(levels[0]))
@@ -262,10 +261,10 @@ static void line(lv_draw_ctx_t *ctx, lv_coord_t x1, lv_coord_t y1, lv_coord_t x2
 }
 
 /* A reference nearby, by its kind: square bunker, triangle memorial, diamond remains, ring abandoned, dot else */
-static void marker(lv_draw_ctx_t *ctx, lv_coord_t x, lv_coord_t y, char kind, bool done, bool own) {
+static void marker(lv_draw_ctx_t *ctx, lv_coord_t x, lv_coord_t y, char kind, bool done) {
     lv_draw_rect_dsc_t r;
     lv_area_t          a = {x - 6, y - 6, x + 6, y + 6};
-    lv_color_t         c = done ? TC(text_mute) : own ? lv_color_hex(OWN_COLOR) : TC(text);
+    lv_color_t         c = done ? TC(text_mute) : TC(text);
 
     lv_draw_rect_dsc_init(&r);
     r.bg_color = c;
@@ -352,7 +351,7 @@ static void draw_cb(lv_event_t *e) {
 
         if (have_target && fabs(pts[i].lat - t_lat) < 1e-6 && fabs(pts[i].lon - t_lon) < 1e-6) continue;
         if (x < area.x1 + 6 || x > area.x2 - 6 || y < area.y1 + 6 || y > area.y2 - 6) continue;
-        marker(ctx, x, y, pts[i].kind, pts[i].done, pts[i].own);
+        marker(ctx, x, y, pts[i].kind, pts[i].done);
     }
 
     lv_coord_t tx = have_target ? SX(t_lon) : 0, ty = have_target ? SY(t_lat) : 0;
@@ -455,7 +454,7 @@ static void draw_cb(lv_event_t *e) {
 
     /* not one tile in the view: the place is outside the area the card was made for, say so rather than show black */
     if (!shown) {
-        static const char *l1 = "No map here", *l2 = "MAPS, the last tile, downloads it (WiFi)";
+        static const char *l1 = "No map here", *l2 = "outside the area of the tiles on the card";
         lv_point_t         s1, s2;
         lv_coord_t         mx = area.x1 + w / 2, my = area.y1 + h / 2 + 34;
 

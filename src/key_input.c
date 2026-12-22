@@ -18,6 +18,8 @@
 #include "cfg/cfg_api.h"
 #include "input_caps.h"
 #include "cfg/kbd_devices.h"
+#include "control_owner.h"
+#include "front_keys.h"
 #include "kbd_hyper.h"
 #include "kbd_keymap.h"
 #include "kbd_layout.h"
@@ -379,6 +381,50 @@ static bool resync(uint16_t *scancode, uint32_t *key, int *state) {
 }
 
 /* Key events of the keyboard, the character from xkb (layout and Shift) */
+/* The radio's buttons the keyboard's letters stand for (the main screen's keyboard, so the ones a dialog
+ * or a text box types go nowhere else): Q W A S Z X the radio's GEN APP KEY MSG DFN DFL */
+static keypad_key_t letter_key_of(uint16_t code) {
+    switch (code) {
+        case KEY_Q: return KEYPAD_GEN;
+        case KEY_W: return KEYPAD_APP;
+        case KEY_A: return KEYPAD_KEY;
+        case KEY_S: return KEYPAD_MSG;
+        case KEY_Z: return KEYPAD_DFN;
+        default:    return KEYPAD_DFL;   /* KEY_X */
+    }
+}
+
+/* The radio's buttons the keyboard's letters stand for: T Y U the mode buttons (AM, CW, SSB),
+ * R E the band steps, D A/B, F PRE; and [ ] ; ' the four navigation keys used to be (AGC, FST, ATU, V/M).
+ * The F6-F12 keys and the navigation ones are let go now; these go only where the main screen
+ * has the keyboard (below) */
+static keypad_key_t extra_key_of(uint16_t code) {
+    switch (code) {
+        case KEY_T:          return KEYPAD_MODE_AM;
+        case KEY_Y:          return KEYPAD_MODE_CW;
+        case KEY_U:          return KEYPAD_MODE_SSB;
+        case KEY_R:          return KEYPAD_BAND_UP;
+        case KEY_E:          return KEYPAD_BAND_DOWN;
+        case KEY_D:          return KEYPAD_AB;
+        case KEY_F:          return KEYPAD_PRE;
+        case KEY_LEFTBRACE:  return KEYPAD_AGC;   /* [ */
+        case KEY_RIGHTBRACE: return KEYPAD_FST;   /* ] */
+        case KEY_SEMICOLON:  return KEYPAD_ATU;   /* ; */
+        default:             return KEYPAD_VM;    /* ' */
+    }
+}
+
+/* The radio's button a letter or a symbol stands for, on the main screen: Q W A S Z X the radio's
+ * GEN APP KEY MSG DFN DFL; the rest here are extra_key_of()'s (T Y U R E D F, [ ] ; ') */
+static keypad_key_t radio_key_of(uint16_t code) {
+    switch (code) {
+        case KEY_Q: case KEY_W: case KEY_A: case KEY_S: case KEY_Z: case KEY_X:
+            return letter_key_of(code);
+        default:
+            return extra_key_of(code);
+    }
+}
+
 static bool next_key(void *unused, uint16_t *scancode, uint32_t *key, int *state) {
     struct input_event ev;
     ssize_t            n;
@@ -410,6 +456,48 @@ static bool next_key(void *unused, uint16_t *scancode, uint32_t *key, int *state
                 cw_encoder_stop();
             }
             continue;
+        }
+        /* F1-F5 of the keyboard: the radio's five screen buttons (front_keys.c). A board without a
+         * front panel (the SBC build) has no other way to press them, and the keyboard's F keys
+         * type nothing anyway. The kernel's repeat of a held one goes nowhere: a press and its
+         * release are the tap, the hold is the long press, as with the panel's keys */
+        if (ev.code >= KEY_F1 && ev.code <= KEY_F5) {
+            if (ev.value != 2) {
+                if (ev.value == 1) {
+                    ctl_local_input();
+                    backlight_tick();
+                }
+                keypad_button(KEYPAD_F1 + (ev.code - KEY_F1), ev.value);
+            }
+            continue;
+        }
+        /* The radio's keys a board without a front panel (the SBC build) has no other way to press:
+         * , tunes the main encoder down and . up, and the arrows turn the third one (SQL, RFG, and
+         * the VOL's family); they go only when the main screen has the keyboard, so they still type
+         * where a dialog or a text box does. The release of a tap goes nowhere too — it counted as a
+         * second step before, so one tap moved the dial by two */
+        bool here = main_screen_has_keys();
+        if (here) {
+            switch (ev.code) {
+                case KEY_COMMA:   if (ev.value != 0) main_screen_tune(-1); continue;
+                case KEY_DOT:     if (ev.value != 0) main_screen_tune(+1); continue;
+                case KEY_UP:      if (ev.value != 0) main_screen_vol_turn(+1); continue;
+                case KEY_DOWN:    if (ev.value != 0) main_screen_vol_turn(-1); continue;
+                case KEY_Q: case KEY_W: case KEY_A: case KEY_S: case KEY_Z: case KEY_X:
+                case KEY_E: case KEY_R: case KEY_T: case KEY_Y: case KEY_U: case KEY_D: case KEY_F:
+                case KEY_LEFTBRACE: case KEY_RIGHTBRACE: case KEY_SEMICOLON: case KEY_APOSTROPHE:
+                    if (ev.value != 2) {
+                        if (ev.value == 1) {
+                            ctl_local_input();
+                            backlight_tick();
+                        }
+                        keypad_button(radio_key_of(ev.code),
+                                      ev.value);
+                    }
+                    continue;
+                default:
+                    break;
+            }
         }
         if (!hyper_key(&ev, woke)) {
             continue;

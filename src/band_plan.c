@@ -32,7 +32,7 @@
 #define NF(n) (theme_shape.vision ? font_down(&sony_##n, VISION_FONT_STEPS) : &sony_##n)
 
 #define WIDTH   BOARD_DISP_W
-#define POOL    16      /* segments in view: a span is 100 kHz at most */
+#define POOL    32      /* segments in view: a span is 256 kHz at most (the SBC's 256 kS/s) */
 #define MAX_SEG 128     /* a plan (62 segments at most: US General, west of 130 W) and the bands of the band list */
 #define BANDS   48
 #define OPA     LV_OPA_80     /* the waterfall shows through a little, the labels stay readable */
@@ -425,11 +425,16 @@ void band_plan_reload(void) {
     }
 
     for (int i = 0; i < nb; i++) {
-        /* Broadcast, the X6200's FM broadcast and airband, CB (ids 100-299 in sql/params.sql and migrations.c) are no
-         * amateur bands; by their names too, so a user's band that got such an id keeps its strip */
+        /* Broadcast, the X6200's FM broadcast and airband, CB, and the RTL-SDR port's utility bands (ids 100-299 in
+         * sql/params.sql and migrations.c) are no amateur bands; by their names too, so a user's band that got such
+         * an id keeps its strip. The VHF/UHF beacons (303-305) are amateur and stay (their BP_BCN segments) */
         if (ids[i] >= 100 && ids[i] < 300
             && (strncasecmp(names[i], "Broadcast", 9) == 0 || strncasecmp(names[i], "CB", 2) == 0
-                || strcasecmp(names[i], "FM broadcast") == 0 || strcasecmp(names[i], "Airband") == 0)) {
+                || strcasecmp(names[i], "FM broadcast") == 0 || strcasecmp(names[i], "Airband") == 0
+                || strcmp(names[i], "ADS-B") == 0 || strncasecmp(names[i], "Weather", 7) == 0
+                || strncasecmp(names[i], "Meteor", 6) == 0 || strcmp(names[i], "ISS") == 0
+                || strcmp(names[i], "PMR446") == 0 || strcmp(names[i], "868 SRD") == 0
+                || strcmp(names[i], "915 ISM") == 0)) {
             continue;
         }
         int32_t   a = start[i], e = stop[i];

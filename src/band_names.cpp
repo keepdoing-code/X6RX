@@ -12,6 +12,7 @@
 #include "band_names.h"
 
 extern "C" {
+#include "board.h"
 #include "screen_light.h"
 #include "gui_events.h"
 #include "pubsub_ids.h"
@@ -31,7 +32,7 @@ extern "C" {
 #define STRIP_H  24
 #define SHOW_MS  2000
 #define FADE_MS  250
-#define SPAN_HZ  100000     /* the waterfall at zoom 1 */
+#define SPAN_HZ  BOARD_SPAN_HZ     /* the waterfall at zoom 1 */
 
 static lv_obj_t              *strip;
 static std::vector<BandInfo>  bands;

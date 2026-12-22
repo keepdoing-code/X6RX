@@ -127,8 +127,6 @@ int  radio_tx_mode(void);
 /* From RX only, where the radio may transmit and with data from the base (else false, "No TX on ..." or "No TX: no
  * data from the base" said): the VFO that transmits to `from`, then AM at 1 W at most */
 bool radio_start_swrscan(int32_t from);
-/* The SWR scan's power cap, 1 W unless a band's closer look asks more (at most 5 W); PWR lower still wins */
-void radio_swrscan_power(float w);
 void radio_stop_swrscan();
 
 void radio_poweroff();
@@ -164,9 +162,6 @@ void radio_set_play_mode(audio_play_mode_t mode);
 /* The base's firmware version, and as the base prints it */
 radio_base_ver_t radio_base_ver(void);
 const char *radio_base_ver_str(void);
-/* Whose firmware it is: on the X6200 settled about ten seconds after the start at the latest (the base's keepalive
- * runs the reads), RADIO_BASE_NA on the X6100. Any thread, no lock */
-radio_base_kind_t radio_base_kind(void);
 
 #ifdef BOARD_X6200
 /* The base lent to base_flash (dialog_base_update.c), or given back: while lent, the radio thread reads no packet

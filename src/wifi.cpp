@@ -242,6 +242,24 @@ void wifi_power_off() {
     scanning = false;
 }
 
+/* The network in reach even when NetworkManager is not around to say so: wpa_supplicant and netplan bring the
+ * link up on this board, and the NM-based status never sees it. What the login and the getaddrinfo need is a
+ * way out, and a default route in /proc/net/route is that way out */
+static bool net_route_up(void) {
+    char            line[256], iface[32];
+    unsigned int    dest, gw;
+    bool            up = false;
+
+    FILE *f = fopen("/proc/net/route", "r");
+    if (!f) return false;
+    while (fgets(line, sizeof(line), f)) {
+        if (sscanf(line, "%31s %8x %8x", iface, &dest, &gw) != 3) continue; /* the header line */
+        if (dest == 0 && gw != 0) { up = true; break; }
+    }
+    fclose(f);
+    return up;
+}
+
 wifi_status_t wifi_get_status() {
     return eth_holds_wifi ? WIFI_OFF : status;
 }
@@ -251,7 +269,7 @@ bool wifi_eth_active(void) {
 }
 
 bool net_connected(void) {
-    return eth_up || status == WIFI_CONNECTED;
+    return eth_up || status == WIFI_CONNECTED || net_route_up();
 }
 
 /* NetworkManager's WirelessEnabled (the rfkill soft switch of wlan0), asynchronously */

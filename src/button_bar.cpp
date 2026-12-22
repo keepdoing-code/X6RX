@@ -154,24 +154,13 @@ static const char *wf_3d_label() {
     return cfg_sm.p_wf_3d.get() ? "WF\n3D" : "WF\n2D";
 }
 
-/* Label shows the span the button selects */
-static const char *span_label(int32_t zoom) {
-    static char buf[2][24];
-    static int  n;
-
-    n ^= 1;
-    snprintf(buf[n], sizeof buf[n], "Span %s\n%g kHz", zoom < cfg_sm.p_mode_zoom.get() ? "+" : "-", 100.0 / zoom);
-    return buf[n];
-}
-
-static const char *span_wider_label() {
+/* The zoom/span: the knob covers both (a turn doubles or halves it), so the label shows them
+ * together. The board's own span at zoom 1: 100 kHz on the X6100/X6200, 256 kHz on the SBC's
+ * RTL-SDR backend (BOARD_SPAN_HZ) — the old "100.0 / zoom" read 2.56x low there (#B1) */
+static const char *zoom_label() {
     int32_t z = cfg_sm.p_mode_zoom.get();
-    return z > 1 ? span_label(z >> 1) : "Span +\nmax";
-}
 
-static const char *span_narrower_label() {
-    int32_t z = cfg_sm.p_mode_zoom.get();
-    return z < 8 ? span_label(z << 1) : "Span -\nmin";
+    return text("Zoom x%i\n%g kHz", z, BOARD_SPAN_HZ / 1000.0 / z);
 }
 
 /* TX power in the digital apps: press for the next step, up to the apps' 7 W cap */
@@ -248,16 +237,14 @@ static button_data_t btn_vol = {.type = BTN_TEXT_FN,
                                 .subj = (Subject *)&cfg_sm.p_volume};   /* never off its knob */
 static button_data_t btn_sql = knob([] { return text("Squelch:\n%i", cfg_sm.p_squelch.get()); },
                                     CTRL_SQL, &cfg_sm.p_squelch);
-static button_data_t btn_rfg = knob([] { return text("RF gain:\n%i", cfg_sm.p_rfgain.get()); },
+static button_data_t btn_rfg = knob([] { return text("RF gain:\n%s", rf_gain_text(cfg_sm.p_rfgain.get())); },
                                     CTRL_RFG, &cfg_sm.p_rfgain);
 button_data_t btn_tx_pwr = knob([] { return text("TX power:\n%0.1f W", cfg_sm.p_pwr.get()); },
                                 CTRL_PWR, &cfg_sm.p_pwr);
+/* Not on a page here: the SBC only receives, and VOL 1:1's TX power slot went to the Fine
+ * gain below. walkie.c's own page carries it */
 button_data_t btn_dig_pwr = fn_btn(dig_pwr_label, dig_pwr_cb, &cfg_sm.p_pwr);
 button_data_t btn_ext_tune = fn_btn(ext_tune_label, [](button_data_t *) { ext_tune_toggle(); }, &cfg_sm.p_tune_pwr);
-/* The screen's brightness, as Settings > Display sets it: a press puts it on VOL (#271). It took Moni level's
- * place on VOL 2:2; Moni level is in Settings > Audio, and a knob bound to it keeps it (CTRL_MONI) */
-static button_data_t btn_bright = knob([] { return text("Brightness:\n%s", backlight_normal_text()); },
-                                       CTRL_BRIGHTNESS, &cfg_sm.s_brightness);
 
 /* DFL */
 static button_data_t btn_flt_low = knob([] { return text("Filter low:\n%i Hz", cfg_sm.cp_cur_filter_low.get()); },
@@ -266,30 +253,16 @@ static button_data_t btn_flt_high = knob([] { return text("Filter high:\n%i Hz",
                                          CTRL_FILTER_HIGH, &cfg_sm.cp_cur_filter_high);
 static button_data_t btn_flt_bw = knob([] { return text("Filter BW:\n%i Hz", cfg_sm.cp_cur_filter_bw.get()); },
                                        CTRL_FILTER_BW, &cfg_sm.cp_cur_filter_bw);
-/* The current mode's filter back as it comes new; the label shows what a press sets */
-static button_data_t btn_flt_reset = fn_btn([] {
-                                                int32_t lo, hi;
-
-                                                cfg_sm.filter_default(&lo, &hi);
-                                                return text("Filter reset\nto %i-%i Hz", lo, hi);
-                                            },
-                                            [](button_data_t *b) {
-                                                int32_t lo, hi;
-
-                                                cfg_sm.filter_reset();
-                                                cfg_sm.filter_default(&lo, &hi);
-                                                msg_update_text_fmt("Filter reset: %i-%i Hz", lo, hi);
-                                                buttons_refresh(b);
-                                            }, &cfg_sm.cp_cur_mode);
 
 /* MFK */
-static button_data_t btn_rit = knob([] { return text("RIT:\n%+i", cfg_sm.p_rit.get()); }, CTRL_RIT, &cfg_sm.p_rit);
-static button_data_t btn_xit = knob([] { return text("XIT:\n%+i", cfg_sm.p_xit.get()); }, CTRL_XIT, &cfg_sm.p_xit);
-static button_data_t btn_zoom = {.type = BTN_TEXT, .label = "Spectrum\nZoom", .press = knob_press,
-                                 .hold = knob_bind_hold, .ctrl = CTRL_SPECTRUM_FACTOR, .encoder_allowed = true};
+static button_data_t btn_zoom = knob(zoom_label, CTRL_SPECTRUM_FACTOR, &cfg_sm.p_mode_zoom);
 static button_data_t btn_wf_ref = knob([] { return text("WF ref:\n%+i dB", cfg_sm.p_waterfall_ref.get()); },
                                        CTRL_WF_REF, &cfg_sm.p_waterfall_ref);
-/* AGC, PRE, ATT and ATU: a press does what their key does; held, they go on a knob like NB and NR */
+/* Fine gain: a trim on top of the hardware gain, for a weak signal that must sit in the
+ * noise — beside the RF gain on VOL 1:1, where the TX power's slot was */
+static button_data_t btn_gain_trim = knob([] { return text("Fine gain:\n%+i dB", cfg_sm.p_gain_trim.get()); },
+                                          CTRL_GAIN_TRIM, &cfg_sm.p_gain_trim);
+/* AGC, PRE and ATT: a press does what their key does; held, they go on a knob like NB and NR */
 static button_data_t btn_agc = knob_toggle(agc_label, [](button_data_t *) { main_screen_agc_next(); }, CTRL_AGC,
                                            &cfg_sm.cp_cur_agc);
 /* PRE and ATT: the X6200 has no PRE key (the X6100's PRE key, held: ATT), and its sensitivity is specified with
@@ -304,11 +277,7 @@ static button_data_t btn_att = knob_toggle([] { return text("ATT:\n%s", on_off(c
                                                cfg_sm.cp_cur_att.set(!cfg_sm.cp_cur_att.get());
                                                buttons_refresh(b);
                                            }, CTRL_ATT, &cfg_sm.cp_cur_att);
-static button_data_t btn_atu = knob_toggle([] { return text("ATU:\n%s", on_off(cfg_sm.p_atu_enabled.get())); },
-                                           [](button_data_t *) {
-                                               cfg_sm.p_atu_enabled.set(!cfg_sm.p_atu_enabled.get());
-                                           }, CTRL_ATU, &cfg_sm.p_atu_enabled);
-/* The tuning step: a press puts it on the MFK, as RIT and XIT; held, it goes on a knob too */
+/* The tuning step: a press puts it on the MFK; held, it goes on a knob too */
 static button_data_t btn_step = knob([] {
                                          char st[16];
 
@@ -316,13 +285,13 @@ static button_data_t btn_step = knob([] {
                                                      cfg_freq_step_text(cfg_sm.p_mode_freq_step.get(), st, sizeof(st)));
                                      }, CTRL_STEP,
                                      &cfg_sm.p_mode_freq_step);
-static button_data_t btn_comp = knob([] { return text("Comp:\n%s", params_comp_str_get(cfg_sm.p_comp.get())); },
-                                     CTRL_COMP, &cfg_sm.p_comp);
 static button_data_t btn_if_shift = knob([] { return text("IF shift:\n%i", cfg_sm.p_band_if_shift.get()); },
                                          CTRL_IF_SHIFT, &cfg_sm.p_band_if_shift);
-static button_data_t btn_vox = knob_toggle([] { return text("VOX:\n%s", on_off(cfg_sm.p_vox_en.get())); },
-                                           controls_toggle_vox, CTRL_VOX_ON, &cfg_sm.p_vox_en);
 static button_data_t btn_wf_mode = knob_toggle(wf_mode_label, controls_toggle_wf_mode, CTRL_WF_MODE, &cfg_sm.p_wf_mode);
+/* The waterfall's lines a second, ten steps (dsp.cpp's wf_frame_ms(): 5 to 62 a second, each line
+ * the mean of the FFTs since the last one). The S-meter keeps its own rate (dsp.cpp) */
+static button_data_t btn_wf_speed = knob([] { return text("WF speed:\n%i/10", cfg_sm.p_waterfall_speed.get()); },
+                                         CTRL_WF_SPEED, &cfg_sm.p_waterfall_speed);
 static button_data_t btn_wf_3d = knob_toggle(wf_3d_label, controls_toggle_wf_3d, CTRL_WF_3D, &cfg_sm.p_wf_3d);
 static button_data_t btn_3d_depth = knob([] { return text("3D depth:\n%i", cfg_sm.p_wf_3d_depth.get()); },
                                          CTRL_WF_3D_DEPTH, &cfg_sm.p_wf_3d_depth);
@@ -330,8 +299,6 @@ static button_data_t btn_3d_tilt = knob([] { return text("3D tilt:\n%i", cfg_sm.
                                         CTRL_WF_3D_TILT, &cfg_sm.p_wf_3d_tilt);
 static button_data_t btn_3d_floor = knob([] { return text("3D floor:\n+%i", cfg_sm.p_wf_3d_floor.get()); },
                                          CTRL_WF_3D_FLOOR, &cfg_sm.p_wf_3d_floor);
-static button_data_t btn_span_wider = fn_btn(span_wider_label, controls_span_wider, &cfg_sm.p_mode_zoom);
-static button_data_t btn_span_narrower = fn_btn(span_narrower_label, controls_span_narrower, &cfg_sm.p_mode_zoom);
 static button_data_t btn_screen_rec = fn_btn(screen_rec_label, [](button_data_t *) { screen_rec_toggle(); }, NULL);
 
 /* KEY */
@@ -358,13 +325,8 @@ static button_data_t btn_ratio = knob([] { return text("Ratio:\n%0.1f", cfg_sm.p
 static button_data_t btn_cw_zap = {.type = BTN_TEXT, .label = "CW\nZAP", .press = controls_cw_zap};
 static button_data_t btn_cw_peak = knob_toggle([] { return text("CW peak:\n%s", on_off(cfg_sm.p_cw_peak_on.get())); },
                                                controls_toggle_cw_peak, CTRL_CW_PEAK_ON, &cfg_sm.p_cw_peak_on);
-static button_data_t btn_cw_peak_q = knob(
-#ifdef BOARD_X6200      /* in tenths there (board.h) */
-    [] { return text("CW peak Q:\n%0.1f", cfg_sm.p_cw_peak_q.get() / (float)BOARD_CW_PEAK_Q_DIV); },
-#else
-    [] { return text("CW peak Q:\n%i", cfg_sm.p_cw_peak_q.get()); },
-#endif
-    CTRL_CW_PEAK_Q, &cfg_sm.p_cw_peak_q);
+static button_data_t btn_cw_peak_q = knob([] { return text("CW peak Q:\n%i", cfg_sm.p_cw_peak_q.get()); },
+                                          CTRL_CW_PEAK_Q, &cfg_sm.p_cw_peak_q);
 static button_data_t btn_cw_log = {.type = BTN_TEXT, .label = "Log\nQSO",
                                    .press = [](button_data_t *) { cw_field_log_open(); }};
 static button_data_t btn_cw_decoder = knob_toggle(
@@ -444,8 +406,7 @@ buttons_page_t buttons_page_rtty = {{&btn_rtty_p1, &btn_rtty_rate, &btn_rtty_shi
 /* ---- pages and groups; buttons_init() links the page buttons of a group in a ring ---- */
 
 static button_data_t btn_vol_p1 = page_btn("(VOL 1:2)"), btn_vol_p2 = page_btn("(VOL 2:2)");
-static button_data_t btn_mfk_p1 = page_btn("(MFK 1:4)"), btn_mfk_p2 = page_btn("(MFK 2:4)"),
-                     btn_mfk_p3 = page_btn("(MFK 3:4)"), btn_mfk_p4 = page_btn("(MFK 4:4)");
+static button_data_t btn_mfk_p1 = page_btn("(MFK 1:2)"), btn_mfk_p2 = page_btn("(MFK 2:2)");
 static button_data_t btn_app_p1 = page_btn("(APP 1:6)"), btn_app_p2 = page_btn("(APP 2:6)"),
                      btn_app_p3 = page_btn("(APP 3:6)"), btn_app_p4 = page_btn("(APP 4:6)"),
                      btn_app_p5 = page_btn("(APP 5:6)"), btn_app_p6 = page_btn("(APP 6:6)");
@@ -455,12 +416,13 @@ static button_data_t btn_dfn_p1 = page_btn("(DFN 1:3)"), btn_dfn_p2 = page_btn("
                      btn_dfn_p3 = page_btn("(DFN 3:3)");
 static button_data_t btn_mem_p1 = page_btn("(MEM 1:2)"), btn_mem_p2 = page_btn("(MEM 2:2)");
 
-buttons_page_t        buttons_page_vol_1 = {{&btn_vol_p1, &btn_vol, &btn_sql, &btn_rfg, &btn_tx_pwr}};
-static buttons_page_t page_vol_2 = {{&btn_vol_p2, &btn_bright, &btn_pre, &btn_att, &btn_atu}};
-static buttons_page_t page_mfk_1 = {{&btn_mfk_p1, &btn_rit, &btn_xit, &btn_zoom, &btn_wf_ref}};
-static buttons_page_t page_mfk_2 = {{&btn_mfk_p2, &btn_agc, &btn_comp, &btn_if_shift, &btn_vox}};
-static buttons_page_t page_mfk_3 = {{&btn_mfk_p3, &btn_wf_mode, &btn_span_wider, &btn_span_narrower, &btn_screen_rec}};
-static buttons_page_t page_mfk_4 = {{&btn_mfk_p4, &btn_wf_3d, &btn_3d_depth, &btn_3d_tilt, &btn_3d_floor}};
+buttons_page_t        buttons_page_vol_1 = {{&btn_vol_p1, &btn_vol, &btn_sql, &btn_rfg, &btn_gain_trim}};
+/* The receive-only SBC port: the GEN ring is what a receiver needs — no RIT/XIT, ATU, compressor or VOX
+ * (those are the base's, and hw_rtlsdr ignores them), and the span lives on the Zoom knob (btn_zoom).
+ * Four pages: the audio/front end, the front end/IF, then the waterfall's two */
+static buttons_page_t page_vol_2 = {{&btn_vol_p2, &btn_agc, &btn_pre, &btn_att, &btn_if_shift}};
+static buttons_page_t page_mfk_1 = {{&btn_mfk_p1, &btn_zoom, &btn_wf_ref, &btn_wf_mode, &btn_wf_speed}};
+static buttons_page_t page_mfk_2 = {{&btn_mfk_p2, &btn_wf_3d, &btn_3d_depth, &btn_3d_tilt, &btn_3d_floor}};
 
 static buttons_page_t page_app_1 = {{&btn_app_p1, &btn_modes, &btn_cluster, &btn_swr, &btn_rec}};
 static buttons_page_t page_app_2 = {{&btn_app_p2, &btn_settings, &btn_cwt, &btn_field, &btn_chans}};
@@ -481,13 +443,12 @@ static buttons_page_t page_dfn_2 = {{&btn_dfn_p2, &btn_nb, &btn_nb_level, &btn_n
 static buttons_page_t page_dfn_3 = {{&btn_dfn_p3, &btn_nr, &btn_nr_level}};
 
 /* one page, no page button */
-static buttons_page_t page_dfl = {{&btn_flt_low, &btn_flt_high, &btn_flt_bw, &btn_step, &btn_flt_reset}};
+static buttons_page_t page_dfl = {{&btn_flt_low, &btn_flt_high, &btn_flt_bw, &btn_step}};
 
 static buttons_page_t page_mem_1 = {{&btn_mem_p1, &btn_mem[0], &btn_mem[1], &btn_mem[2], &btn_mem[3]}};
 static buttons_page_t page_mem_2 = {{&btn_mem_p2, &btn_mem[4], &btn_mem[5], &btn_mem[6], &btn_mem[7]}};
 
-buttons_group_t buttons_group_gen = {&buttons_page_vol_1, &page_vol_2,
-                                     &page_mfk_1, &page_mfk_2, &page_mfk_3, &page_mfk_4};
+buttons_group_t buttons_group_gen = {&buttons_page_vol_1, &page_vol_2, &page_mfk_1, &page_mfk_2};
 buttons_group_t buttons_group_app = {&page_app_1, &page_app_2, &page_app_3, &page_app_4, &page_app_5, &page_app_6};
 buttons_group_t buttons_group_key = {&page_key_1, &page_key_2, &page_cw_1, &page_cw_2};
 buttons_group_t buttons_group_dfn = {&page_dfn_1, &page_dfn_2, &page_dfn_3};
@@ -756,15 +717,6 @@ static void apps_hidden_cb(Subject *subj, void *user_data) {
     if (at < APP_PAGES) buttons_load_page(buttons_group_app[at < n ? at : n - 1]);
 }
 
-/* The CW peak's two buttons, only where the base has it: not on an X6200 with Xiegu's base. Looked at each time the
- * page comes up: at the start of an X6200 its base may answer some seconds late (hw_x6200.c, ext_detect) */
-static void cw_page_fill() {
-    bool has = (radio_caps() & HW_CAP_CW_PEAK) != 0;
-
-    page_cw_1.items[2] = has ? &btn_cw_peak : NULL;
-    page_cw_1.items[3] = has ? &btn_cw_peak_q : NULL;
-}
-
 void buttons_init(lv_obj_t *parent) {
     /* No auto notch where the base has none (X6100 boards before revision 3) */
     if (!(radio_caps() & HW_CAP_DNF_AUTO)) page_dfn_1.items[4] = NULL;
@@ -793,6 +745,7 @@ void buttons_hide(bool hide) {
     hidden = hide;
     for (disp_btn_t &s : slots) set_hidden(s.parent, hide);
     knobs_hide(hide);
+    knobs_place();     /* Hide buttons moves the band plan strip down with them */
 }
 
 bool buttons_hidden() {
@@ -997,7 +950,6 @@ void buttons_load(uint8_t n, button_data_t *data) {
 void buttons_load_page(buttons_page_t *page) {
     buttons_unload_page();
     if (!page) return;
-    if (page == &page_cw_1) cw_page_fill();
     cur_page = page;
     for (uint8_t i = 0; i < BUTTONS; i++) buttons_load(i, page->items[i]);
     say_page(page);

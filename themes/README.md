@@ -2,7 +2,7 @@
 
 None of these is installed with the image. Copy a theme file to `/mnt/themes/<name>.json`, or a folder to
 `/mnt/themes/<name>/`, and choose it in Settings > Display > INTERFACE > Theme. The format, the images and the list of
-colour roles: [docs/THEMES.md](../docs/THEMES.md).
+colour roles: [docs/upstream/THEMES.md](../docs/upstream/THEMES.md).
 
 | Theme | What | By | Made by |
 |---|---|---|---|

@@ -12,6 +12,11 @@ cmake_minimum_required(VERSION 3.23)
 option(HOST_BUILD "Build the GUI for this PC (SDL window, stub radio)" OFF)
 set(HOST_DATA_DIR "${CMAKE_BINARY_DIR}/data" CACHE PATH "The host build's data directory (the radio's /mnt)")
 
+# The GUI on a single-board computer under Armbian (Banana Pi M2 Zero and friends): the RTL-SDR
+# receiver behind hw.h (HW_BACKEND=rtlsdr), the board's devices from board.h's BOARD_RTLSDR,
+# built natively with the board's own toolchain
+option(SBC_BUILD "Build the GUI for a single-board computer (RTL-SDR receiver, native)" OFF)
+
 # All C code is C11
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -68,6 +73,23 @@ elseif(HOST_BUILD)
                 get_filename_component(po_name ${po} NAME)
                 configure_file(${po} ${CMAKE_BINARY_DIR}/share/i18n/${po_name} COPYONLY)
         endforeach()
+elseif(SBC_BUILD)
+        # The single-board computer under Armbian (Banana Pi M2 Zero: Cortex-A7, NEON), built
+        # natively: the RTL-SDR receiver behind hw.h, the board's devices from board.h's
+        # BOARD_RTLSDR, the data under /mnt/data. The flags are the radio build's; check
+        # /proc/cpuinfo and drop them if the board's toolchain says otherwise
+        add_compile_options(-mtune=cortex-a7 -mcpu=cortex-a7 -mfloat-abi=hard -mfpu=neon-vfpv4)
+        # Unused functions and data are not linked
+        add_compile_options(-ffunction-sections -fdata-sections)
+        add_link_options(-Wl,--gc-sections)
+        add_compile_definitions(BOARD_DATA="/mnt/data" BOARD_RTLSDR=1)
+        # The RTL-SDR receiver is this build's radio; asked for another, it says so here
+        if(NOT DEFINED HW_BACKEND)
+                set(HW_BACKEND "rtlsdr" CACHE STRING "The radio backend: x6100, x6200, stub or rtlsdr")
+        endif()
+        if(NOT HW_BACKEND STREQUAL "rtlsdr")
+                message(FATAL_ERROR "SBC_BUILD is the RTL-SDR receiver: configure it with -DHW_BACKEND=rtlsdr, not '${HW_BACKEND}'")
+        endif()
 else()
         # Allwinner A33: Cortex-A7, hard float, NEON
         add_compile_options(-mtune=cortex-a7 -mcpu=cortex-a7 -mfloat-abi=hard -mfpu=neon-vfpv4)
@@ -76,10 +98,11 @@ else()
         add_link_options(-Wl,--gc-sections)
 endif()
 
-# The radio behind src/hw/hw.h: the X6100 or the X6200 through its control library, or the
-# stub (a radio made of nothing, for the GUI on a desktop and as the template for a new radio's
-# backend). The host build above chose the stub already
-set(HW_BACKEND "x6100" CACHE STRING "The radio backend: x6100, x6200 or stub")
+# The radio behind src/hw/hw.h: the X6100 or the X6200 through its control library, the stub
+# (a radio made of nothing, for the GUI on a desktop and as the template for a new radio's
+# backend) or the RTL-SDR receiver (hw/rtlsdr). The host build above chose the stub already,
+# the SBC build the RTL-SDR
+set(HW_BACKEND "x6100" CACHE STRING "The radio backend: x6100, x6200, stub or rtlsdr")
 if(HW_BACKEND STREQUAL "x6200")
         add_compile_definitions(BOARD_X6200=1)
 endif()
@@ -97,8 +120,9 @@ else()
         add_subdirectory(src)
         add_subdirectory(lv_drivers)
         add_subdirectory(sql)
-        add_subdirectory(tilemix)     # x6100-maps' pictures (the MAPS tile)
-        if(NOT HOST_BUILD)
+        # The radio's own programs: bootanim links the control library and gpiod, which the SBC's
+        # native Armbian build has neither
+        if(NOT HOST_BUILD AND NOT SBC_BUILD)
                 add_subdirectory(btcat)       # the radio's own programs
                 add_subdirectory(bootanim)
                 # The base firmware writer (tools/base_update/base_flash.c): on the X6200 Settings > Info > Base
@@ -129,8 +153,12 @@ endif()
                 list(APPEND ROOTFS_EXCLUDE PATTERN "x6x00-base-fetch" EXCLUDE PATTERN "base_releases.txt" EXCLUDE
                      PATTERN "S99basecheck" EXCLUDE)
         endif()
-        install(DIRECTORY rootfs/ DESTINATION / USE_SOURCE_PERMISSIONS ${ROOTFS_EXCLUDE}
-                PATTERN "*.nmconnection" PERMISSIONS OWNER_READ OWNER_WRITE)
+        # The rootfs overlay is the radio's image (init scripts, helpers); the SBC runs its own
+        # systemd, Armbian's, so it is not installed there
+        if(NOT SBC_BUILD)
+                install(DIRECTORY rootfs/ DESTINATION / USE_SOURCE_PERMISSIONS ${ROOTFS_EXCLUDE}
+                        PATTERN "*.nmconnection" PERMISSIONS OWNER_READ OWNER_WRITE)
+        endif()
         install(DIRECTORY images DESTINATION share/x6100)
         # Callsign -> country for the FT8/FT4 table (AD1C, country-files.com)
         install(FILES third-party/cty/cty.dat DESTINATION share/x6100)

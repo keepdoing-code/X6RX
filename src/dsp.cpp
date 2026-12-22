@@ -20,10 +20,14 @@
 #include "cw.h"
 #include "cw_own_tone.h"
 #include "util.h"
+#ifdef BOARD_RTLSDR
+#include "rx_demod.h"
+#endif
 
 #include <algorithm>
 #include <atomic>
 #include <vector>
+#include <cstdio>
 
 #include "dialog_msg_voice.h"
 #include "dialog_freedv.h"
@@ -32,7 +36,7 @@
 
 extern "C" {
     #include "audio.h"
-    #include "closeup_view.h"
+    #include "hw/hw.h"
     #include "meter.h"
     #include "radio.h"
     #include "recorder.h"
@@ -47,11 +51,24 @@ extern "C" {
     #include <stdlib.h>
 }
 
-#define SPAN_HZ         100000      /* IQ span at zoom 1 */
+#define SPAN_HZ         BOARD_SPAN_HZ   /* IQ span at zoom 1: the board's (board.h) */
+/* A retune within this of the last one keeps the dongle's ring whole (hw_rtlsdr.c, the same
+ * 20 kHz): the IQ runs on unbroken, so the demod's filters and phase and the FFT averages still
+ * hold and must NOT be thrown away per step. Resetting them on every step of the dial (the old
+ * way, whatever the size of the step) dropped the buffered audio and restarted the FFT mean under
+ * the picture — heard as the sound cutting out on fast tuning and seen as a flick of the waterfall */
+#define RETUNE_FLUSH_HZ 20000
 #define LEVEL_DB        (-34.0f)    /* display level of a bin reading 1.0 */
 /* S-meter level of full-scale power: the same reading as the previous code, so the
  * per-band calibrations stay valid */
+#ifdef BOARD_RTLSDR
+/* The dongle's noise floor reads high on this scale (S7 on 40 m where a radio hears S3-S4):
+ * the scale is pressed 10 dB, the station that read just over S9 reads about S8, the noise S5.
+ * Settings' S-meter cal trims it further, per band, on this board and the other */
+#define SMETER_DB       (LEVEL_DB + 20.103f)
+#else
 #define SMETER_DB       (LEVEL_DB + 30.103f)
+#endif
 #define FRAME_MS        (1000 / 15)
 #define OEM_SETTLE      4           /* OEM base: frames to drop after a tune */
 #define TURNING_MS      500         /* a tune within this of the one before: the dial is turning (#51) */
@@ -62,7 +79,10 @@ extern "C" {
 
 /* Averaged power spectrum of a sliding IQ window: every push of samples runs one FFT of
  * the last nfft samples (they overlap when the pushes are shorter), the powers add up
- * until take() hands out their mean */
+ * until take() hands out their mean. The FFT runs at most PAN_FFT_MS apart however many
+ * pushes arrive: the screen and the S-meter read the panorama at frame rates (15..30/s),
+ * and the averages between frames do not need every push's window */
+#define PAN_FFT_MS  30
 class Panorama {
     size_t             nfft;
     windowcf           hist;
@@ -70,13 +90,17 @@ class Panorama {
     cfloat            *t, *f;
     fftplan            plan;
     std::vector<float> acc;
+    /* The S-meter's own average: it reads it at its own rate (15/s), whatever the waterfall's
+     * line rate is, so a slow setting no longer slows it down and a fast one no longer jitters it */
+    std::vector<float> sm_acc;
+    size_t             sm_n = 0;
     size_t             filled = 0;
     size_t             count  = 0;
-    size_t             hop    = 0;      /* new samples between two FFTs; 0: one at every push */
-    size_t             since  = 0;
+    uint64_t           last   = 0;
+    uint32_t           ms     = PAN_FFT_MS;
 
   public:
-    explicit Panorama(size_t n, size_t hop_n = 0) : nfft(n), win(n), acc(n, 0.0f), hop(hop_n) {
+    explicit Panorama(size_t n) : nfft(n), win(n), acc(n, 0.0f), sm_acc(n, 0.0f) {
         hist = windowcf_create(n);
         t    = (cfloat *)calloc(n, sizeof(cfloat));
         f    = (cfloat *)calloc(n, sizeof(cfloat));
@@ -84,12 +108,20 @@ class Panorama {
         dsp_window_bh4(win.data(), n);
     }
 
+    /* The least time between two FFTs: the waterfall's follows its line rate, or a line would
+     * come of no new FFT (two frames in a row with nothing to take: a missing line in the picture) */
+    void set_fft_ms(uint32_t m) {
+        ms = m;
+    }
+
     void reset() {
         windowcf_reset(hist);
         filled = 0;
-        since = 0;
         count = 0;
+        last = 0;
         std::fill(acc.begin(), acc.end(), 0.0f);
+        std::fill(sm_acc.begin(), sm_acc.end(), 0.0f);
+        sm_n = 0;
     }
 
     bool ready() const {
@@ -99,20 +131,28 @@ class Panorama {
     void push(cfloat *x, size_t n) {
         windowcf_write(hist, x, n);
         filled += n;
-        since += n;
-        if (filled < nfft || since < hop)
+        if (filled < nfft)
             return;
-        since = 0;
+        uint64_t now = get_time();
+        if (now - last < ms)
+            return;
+        last = now;
 
         cfloat *r;
 
         windowcf_read(hist, &r);
-        for (size_t i = 0; i < nfft; i++)
-            t[i] = r[i] * win[i];
+        for (size_t i = 0; i < nfft; i++) {
+            float w = win[i];
+            t[i] = cfloat(r[i].real() * w, r[i].imag() * w);   /* by hand: no complex call per bin */
+        }
         fft_execute(plan);
-        for (size_t i = 0; i < nfft; i++)
-            acc[i] += std::norm(f[i]);
+        for (size_t i = 0; i < nfft; i++) {
+            float p = std::norm(f[i]);
+            acc[i]    += p;
+            sm_acc[i] += p;
+        }
         count++;
+        sm_n++;
     }
 
     /* Mean power per bin, DC in the middle; starts a new average */
@@ -123,6 +163,21 @@ class Panorama {
             out[i] = std::max(acc[(i + nfft / 2) % nfft] * k, 1e-20f);
         std::fill(acc.begin(), acc.end(), 0.0f);
         count = 0;
+    }
+
+    /* The S-meter's mean since its last read; the read starts a new average. False when no FFT
+     * came since (its window is shorter than the FFT interval, say while tuning) */
+    bool sm_take(float *out) {
+        if (!sm_n)
+            return false;
+
+        float k = 1.0f / sm_n;
+
+        for (size_t i = 0; i < nfft; i++)
+            out[i] = std::max(sm_acc[(i + nfft / 2) % nfft] * k, 1e-20f);
+        std::fill(sm_acc.begin(), sm_acc.end(), 0.0f);
+        sm_n = 0;
+        return true;
     }
 };
 
@@ -172,100 +227,6 @@ class PsdFrames {
     }
 };
 
-/* The 3D waterfall's close-up (closeup_view.h): the IQ moved so the passband's middle is at 0, decimated to about
- * 1.5 times the strip's span, by a factor of RADIO_SAMPLES (2 kHz: 3125 S/s, 12 Hz a bin; 5 kHz: 12.5 kS/s, 49 Hz;
- * 10 kHz: 25 kS/s, 98 Hz), its own FFT of
- * CLOSEUP_BINS; its rows go out with the waterfall's. Only on RX, while the strip is shown */
-#define CLOSEUP_CAL_DB  (-7.5f)     /* measured: the noise 7.5 dB over the waterfall's at every span without it (the
-                                     * decimator's and the floor tracker's own ways with noise) */
-class Closeup {
-    uint32_t      span = 0, fs_in = 0;
-    int32_t       mid = 0;
-    uint32_t      dec = 1;
-    cfloat        phase = 1.0f, step = 1.0f;    /* the mixer: a phasor turned by step a sample (a sine at each was most
-                                                 * of the work) */
-    bool          on = false;
-    firdecim_crcf decim = nullptr;
-    Panorama      pan{CLOSEUP_BINS, CLOSEUP_BINS / 2};  /* an FFT at each half of it new: 24 a second at 2 kHz */
-    cfloat        mixed[RADIO_SAMPLES * 2];
-    float         lin[CLOSEUP_BINS];
-    float         db[CLOSEUP_BINS];
-
-  public:
-    uint32_t rate() const {
-        return fs_in / dec;
-    }
-
-    int32_t middle() const {
-        return mid;
-    }
-
-    void reset() {
-        pan.reset();
-    }
-
-    /* For this span, IQ rate and passband middle (Hz from the IQ's centre); again from the start when one moved */
-    void set(uint32_t s, uint32_t in, int32_t m) {
-        if (s == span && in == fs_in && m == mid)
-            return;
-        if (s != span || in != fs_in) {
-            uint32_t d = std::max<uint32_t>(1, in / (s * 25 / 16));
-
-            while (d > 1 && RADIO_SAMPLES % d)
-                d--;
-            if (decim)
-                firdecim_crcf_destroy(decim);
-            /* short (5 taps a side a sample out): only the middle two thirds of what comes out are shown */
-            decim = d > 1 ? firdecim_crcf_create_kaiser(d, 5, 60.0f) : nullptr;
-            if (decim)
-                firdecim_crcf_set_scale(decim, 1.0f / d);
-            dec = d;
-        }
-        float w = -2.0f * (float)M_PI * m / in;    /* down by m */
-
-        step = cfloat(cosf(w), sinf(w));
-        on = true;
-        span = s;
-        fs_in = in;
-        mid = m;
-        pan.reset();
-    }
-
-    void push(const cfloat *x, size_t n) {
-        if (!on || n > RADIO_SAMPLES * 2 || n % dec)
-            return;
-        for (size_t i = 0; i < n; i++) {
-            mixed[i] = x[i] * phase;
-            phase *= step;
-        }
-        phase /= std::abs(phase);               /* its length kept at 1 */
-        if (decim) {
-            firdecim_crcf_execute_block(decim, mixed, n / dec, mixed);
-            n /= dec;
-        }
-        pan.push(mixed, n);
-    }
-
-    bool ready() const {
-        return pan.ready();
-    }
-
-    /* The row in dB on the waterfall's scale (lift: its zoom's), DC (the passband's middle) in the middle. A bin
-     * here holds 4 * dec times less noise than one of the waterfall's (a quarter of the FFT, decimated by dec at
-     * unity gain): lifted by that, the noise has the waterfall's colour and a narrow signal stands out of it by
-     * the narrower bins */
-    const float *take(float lift) {
-        float k = 10.0f * log10f(4.0f * dec) + CLOSEUP_CAL_DB + LEVEL_DB + lift;
-
-        pan.take(lin);
-        for (size_t i = 0; i < CLOSEUP_BINS; i++)
-            db[i] = 10.0f * log10f(lin[i]) + k;
-        return db;
-    }
-};
-
-static Closeup *closeup;
-
 static pthread_mutex_t mux = PTHREAD_MUTEX_INITIALIZER;
 static bool            ready;
 
@@ -277,10 +238,10 @@ static iirfilt_cccf     dc_block;
 
 static uint8_t       zoom = 1;
 static float         zoom_db;           /* narrower bins hold less noise: lift them back */
+static std::atomic<float> gain_trim_lin; /* Fine gain, as a linear factor on the IQ */
 static firdecim_crcf decim_rx, decim_tx; /* old bases: zoom decimation done here */
 static cfloat        iq[RADIO_SAMPLES * 2];     /* bf16 packets carry twice as many */
 static cfloat        iq_dec[RADIO_SAMPLES * 2];
-
 static Panorama *sp_rx, *sp_tx, *wf_rx, *wf_tx;
 static PsdFrames *psd_sp_rx, *psd_sp_tx, *psd_wf_rx, *psd_wf_tx;   /* HW_CAP_PSD bases */
 
@@ -291,6 +252,10 @@ static uint32_t sp_freq;
 
 static float    wf_lin[WATERFALL_NFFT];
 static float    wf_db[WATERFALL_NFFT];
+/* The S-meter's own mean of the FFTs in progress, read every FRAME_MS whatever the waterfall's line
+ * rate is (a 5 lines/s setting kept the needle at 5 readings a second before) */
+static float    sm_lin[WATERFALL_NFFT];
+static uint64_t sm_time;
 
 /* dsp_spectrum_snapshot: the last RX spectrum, copied out under its own lock */
 static float           snap_db[WATERFALL_NFFT];
@@ -310,7 +275,6 @@ static std::atomic<bool> floor_reset{true};
 
 static int32_t      filter_from = 0;
 static int32_t      filter_to   = 3000;
-static int32_t      dial_at     = 0;     /* the dial from the IQ's centre: the IF shift */
 static radio_mode_t cur_mode;
 #ifdef BOARD_X6200
 static std::atomic<float> own_tone_gain{1.0f};  /* cw_own_tone_gain() at the KEY Volume, for the audio thread */
@@ -333,8 +297,18 @@ static uint8_t settle_frames() {
 }
 
 /* Span of the waterfall FFT in Hz */
+static int32_t wf_span();
+
+/* "Line, zoom" (Settings > Display): with it on the picture follows the spectrum's zoom and is
+ * made from the narrowed IQ (feed()); with it off the picture keeps the whole span at any zoom.
+ * An OEM base (HW_CAP_ZOOM) narrows its own stream, so its waterfall is at the zoom either way */
+static bool waterfall_zoomed(void) {
+    return base_decim || (params.waterfall_zoom.x && zoom > 1);
+}
+
+/* Span of the waterfall FFT in Hz, as the stream feed() pushes it */
 static int32_t wf_span() {
-    return base_decim ? SPAN_HZ / zoom : SPAN_HZ;
+    return waterfall_zoomed() ? SPAN_HZ / zoom : SPAN_HZ;
 }
 
 /* Amber Trey shows its spectrum strip whatever Settings say */
@@ -345,24 +319,45 @@ static bool spectrum_on() {
 /* * Panorama * */
 
 static void feed(cfloat *x, uint16_t n, firdecim_crcf decim, Panorama *sp, Panorama *wf) {
-    for (size_t i = 0; i < n; i++)
-        iq[i] = cfloat(x[i].imag(), x[i].real());   /* the base sends Q, I */
+    float trim = gain_trim_lin.load(std::memory_order_relaxed);
+    for (size_t i = 0; i < n; i++) {
+        /* the base sends Q, I; the trim (Fine gain: spectrum, waterfall, S-meter and audio
+         * together) by hand, so no std::complex call per sample */
+        float re = x[i].real();
+        float im = x[i].imag();
+        if (trim != 1.f) {
+            re *= trim;
+            im *= trim;
+        }
+        iq[i] = cfloat(im, re);
+    }
 
     if (!base_dc_block)
         iirfilt_cccf_execute_block(dc_block, iq, n, iq);
 
-    if (spectrum_on()) {
-        if (decim) {
-            size_t m = n / zoom;
+    /* The zoom, done here: the IQ is decimated by firdecim (an OEM base decimates its own, and
+     * sends the narrowed stream — decim is NULL then). Both the spectrum and, with "Line, zoom"
+     * on, the waterfall are made from the narrowed stream: narrower bins, real detail — not the
+     * same bins of the whole span spread over fewer Hz, which was a stretch, not a zoom */
+    bool  sp_on  = spectrum_on();
+    bool  wf_dec = wf && waterfall_zoomed();
 
-            firdecim_crcf_execute_block(decim, iq, m, iq_dec);
+    if (decim && (sp_on || wf_dec)) {
+        size_t m = n / zoom;
+
+        firdecim_crcf_execute_block(decim, iq, m, iq_dec);
+        if (sp_on)
             sp->push(iq_dec, m);
-        } else {
+        if (wf_dec)
+            wf->push(iq_dec, m);
+        if (wf && !wf_dec)
+            wf->push(iq, n);        /* the picture keeps the whole span: the raw IQ */
+    } else {
+        if (sp_on)
             sp->push(iq, n);
-        }
+        if (wf)
+            wf->push(iq, n);        /* also when hidden: the S-meter reads it */
     }
-    if (wf)
-        wf->push(iq, n);   /* also when hidden: the S-meter reads it */
 }
 
 /* The smoothed trace on the same frequencies, its centre moved up by hz */
@@ -431,16 +426,29 @@ static void spectrum_frame(Panorama *sp, uint64_t now, bool tx, uint32_t freq, u
     sp_time = now;
 }
 
-/* Waterfall speed 4 and 5 run at 20 and 30 frames/s, the slower ones at 15 and
- * waterfall_data() averages them */
+/* Waterfall lines/s, ten steps: 5, 7.5, 10, 12.5, 15, 20, 25, 30, 40 and 62 a second. A line is
+ * the mean of the FFTs since the last one, so a slow setting is quieter as well as slower */
 static uint8_t wf_frame_ms() {
-    static const uint8_t frame_ms[] = {FRAME_MS, FRAME_MS, FRAME_MS, 1000 / 20, 1000 / 30};
+    static const uint8_t frame_ms[] = {200, 133, 100, 80, 66, 50, 40, 33, 25, 16};
 
-    return frame_ms[std::clamp(cfg_sm.p_waterfall_speed.get(), 1, 5) - 1];
+    return frame_ms[std::clamp(cfg_sm.p_waterfall_speed.get(), 1, 10) - 1];
 }
 
 static bool waterfall_frame(Panorama *wf, uint64_t now) {
-    if (now - wf_time <= wf_frame_ms() || settle || !wf->ready())
+    /* An FFT at least twice as often as the lines: a line taken with no new FFT since the last
+     * one has nothing to show and is missed, which left gaps in the picture at high speeds (at
+     * 30 lines a second the line and the FFT ran at the same interval, and one line in two went) */
+    uint32_t period = wf_frame_ms();
+
+    /* An FFT on every push, not one or two a line: the line is the mean of the FFTs since the
+     * last one, and a line taken from two sparse FFTs only samples the IQ at a couple of
+     * instants. This front end carries a ~100 Hz ripple (the mains, plain on this board: the
+     * raw packet power dips ~5 dB ten times a second), so a sparse line reads whatever the
+     * ripple happened to be at that instant — the horizontal light/dark "zebra". Tiling the
+     * whole interval with FFTs makes the line the interval's mean and the ripple averages out
+     * (measured on a recording: line-to-line spread 2.5 dB -> 0.25 dB) */
+    wf->set_fft_ms(4);
+    if (now - wf_time <= period || settle || !wf->ready())
         return false;
 
     wf->take(wf_lin);
@@ -452,14 +460,18 @@ static bool waterfall_frame(Panorama *wf, uint64_t now) {
 
 /* * S-meter and colours * */
 
-static void s_meter() {
+static void s_meter(const float *lin) {
     if (dialog_msg_voice_get_state() == MSG_VOICE_RECORD)
         return;
 
     float bin_hz = (float)wf_span() / WATERFALL_NFFT;
-    float p      = dsp_band_power(wf_lin, WATERFALL_NFFT, bin_hz, filter_from, filter_to);
+    float p      = dsp_band_power(lin, WATERFALL_NFFT, bin_hz, filter_from, filter_to);
 
-    meter_update(10.0f * log10f(p) + SMETER_DB, params.spectrum_beta.x * 0.01f);
+    /* The front end's gain comes off: the S-meter reads the antenna, not the AGC's steps or the
+     * RF gain knob (0 on a radio whose base gain never moves). Its offset was measured at the
+     * tuner table's middle, where hw_rf_gain_db10() counts 0 */
+    meter_update(10.0f * log10f(p) + SMETER_DB - hw_rf_gain_db10() / 10.0f,
+                 params.spectrum_beta.x * 0.01f);
 }
 
 static void auto_levels(uint64_t now) {
@@ -472,16 +484,33 @@ static void auto_levels(uint64_t now) {
 
     float dt  = std::min((now - floor_time) / 1000.0f, 0.5f);
     float bin = dsp_noise_floor(wf_lin, WATERFALL_NFFT, FLOOR_GROUP, FLOOR_PCT);
-    float db  = floor_track.update(10.0f * log10f(std::max(bin, 1e-20f)), dt);
+    float est = 10.0f * log10f(std::max(bin, 1e-20f));
+
+    /* A retune can empty the ring: for a moment the bins are silence (-200 dB). That is a
+     * gap in the stream, not the band going quiet - the floor holds its last value, so the
+     * colour scale does not collapse and the waterfall does not come back saturated white */
+    if (est < -150.0f && !std::isnan(floor_track.db))
+        est = floor_track.db;
+
+    float db  = floor_track.update(est, dt);
 
     floor_time = now;
 
     /* The S-meter greys out what is under the noise in the receive filter */
     float bin_hz = (float)wf_span() / WATERFALL_NFFT;
 
-    meter_set_noise(db + 10.0f * log10f(dsp_band_bins(bin_hz, filter_from, filter_to) / WATERFALL_NFFT) + SMETER_DB);
+    meter_set_noise(db + 10.0f * log10f(dsp_band_bins(bin_hz, filter_from, filter_to) / WATERFALL_NFFT)
+                    + SMETER_DB - hw_rf_gain_db10() / 10.0f);
 
-    float min = std::clamp(db + LEVEL_DB + zoom_db - COLOUR_BELOW, (float)S_MIN, (float)S8);
+    /* The colours are the noise floor's own, and nothing else's: the floor sits COLOUR_BELOW
+     * up the scale on every band, mode and gain, the signals rise from it. The scale used to
+     * be clamped to S8 (-79 dBm, the S-meter's numbers, which the colours do not use): a band
+     * whose floor reads above that - 20 m in the day with the dongle's AGC on, its gain up -
+     * had its whole picture in the top colours, yellow and white, while a quiet one (6 m, 2 m)
+     * kept the floor at the bottom, blue. The same band's CW and SSB rows, a mode's zoom apart,
+     * met at a step. No clamp now: the same picture everywhere, whatever the front end does,
+     * and the auto-level offset is the brightness trim */
+    float min = db + LEVEL_DB + zoom_db - COLOUR_BELOW;
     float max = min + COLOUR_RANGE;
 
     spectrum_update_min(min);
@@ -519,12 +548,25 @@ void dsp_samples(cfloat *buf_samples, uint16_t size, bool tx, uint32_t base_freq
         return;
 
     if (base_freq != 0 && base_freq != cur_freq) {
-        if (llabs((int64_t)base_freq - cur_freq) > SPAN_HZ)
+        int64_t step = llabs((int64_t)base_freq - cur_freq);
+
+        if (step > SPAN_HZ)
             floor_reset = true;   /* another band */
+
+        /* Only a jump the dongle actually flushed deserves a clean chain (see RETUNE_FLUSH_HZ):
+         * within it the IQ is unbroken, and resetting the demod and the FFT means per step did
+         * exactly the harm the retune is meant to avoid — the buffered audio went and the
+         * waterfall flicked on every step of the dial */
+        if (step > RETUNE_FLUSH_HZ) {
+            wf_rx->reset();
+            sp_rx->reset();
+#ifdef BOARD_RTLSDR
+            /* The dial turned: the demodulator's AGC, phase and filters are of the old frequency,
+             * they start clean so the retune is not a burst in the headphones */
+            rx_demod_retune();
+#endif
+        }
         cur_freq = base_freq;
-        wf_rx->reset();
-        sp_rx->reset();
-        closeup->reset();
     }
     if (fft_dec && fft_dec != zoom)
         set_zoom(fft_dec);
@@ -539,37 +581,26 @@ void dsp_samples(cfloat *buf_samples, uint16_t size, bool tx, uint32_t base_freq
 
     pthread_mutex_lock(&mux);
     feed(buf_samples, size, tx ? decim_tx : decim_rx, sp, wf);
+#ifdef BOARD_RTLSDR
+    /* This board has no base: the demodulator of the audio is here, on the IQ of feed() */
+    rx_demod_feed(iq, size, filter_from, filter_to, (int)cur_mode, tx);
+#endif
     if (spectrum_on())
         spectrum_frame(sp, now, tx, base_freq, fft_dec);
     pthread_mutex_unlock(&mux);
 
-    uint32_t cu_span = tx || !waterfall_enabled.load(std::memory_order_relaxed) ? 0 : closeup_span();
+    bool line = wf && waterfall_frame(wf, now);
 
-    static int64_t cu_center;       /* the rows' centre: on another, the close-up again from new samples */
-
-    if (cu_span) {
-        closeup->set(cu_span, wf_span(), (filter_from + filter_to) / 2);
-
-        int64_t center = (int64_t)(base_freq ? base_freq : cur_freq) + closeup->middle();
-
-        if (center != cu_center) {
-            closeup->reset();       /* the OEM base (no frequency with the samples) included: its FFTs of before */
-            cu_center = center;
-        }
-        if (!settle)                /* the frames after a retune may be of the frequency before */
-            closeup->push(iq, size);
+    /* The S-meter at its own 15 readings a second, whatever the waterfall's line rate is
+     * (its own average, so a line taken meanwhile does not empty what it reads) */
+    if (wf && !settle && now - sm_time >= FRAME_MS && wf->sm_take(sm_lin)) {
+        sm_time = now;
+        s_meter(sm_lin);
     }
-    if (!wf || !waterfall_frame(wf, now))
+    if (!line)
         return;
 
-    s_meter();   /* on every frame, also with the waterfall hidden */
     frame_out(now, tx, base_freq);
-    if (cu_span && closeup->ready()) {
-        int sideband = cur_mode == radio_mode_usb ? 1 : cur_mode == radio_mode_lsb ? -1 : 0;
-
-        closeup_data(closeup->take(zoom_db), CLOSEUP_BINS, closeup->rate(), cu_center, (filter_to - filter_from) / 2,
-                     dial_at - closeup->middle(), sideband);
-    }
 }
 
 /* The base's own spectrum (HW_CAP_PSD, the X6200): n bins in dB over span_hz around the tuned
@@ -664,10 +695,19 @@ static void set_zoom(uint8_t z) {
     pthread_mutex_unlock(&mux);
 }
 
+/* Fine gain: the trim in dB, applied by feed() to every IQ block */
+static void on_gain_trim_change(Subject *subj, void *user_data) {
+    gain_trim_lin.store(powf(10.f, cfg_sm.p_gain_trim.get() / 20.f), std::memory_order_relaxed);
+    floor_reset = true;   /* the levels start again under the new trim */
+}
+
 static void on_zoom_change(Subject *subj, void *user_data) {
     int32_t z = cfg_sm.p_mode_zoom.get();
 
-    if (!(caps & HW_CAP_ZOOM)) {    /* an OEM X6100 base, the stub: the IQ is decimated here */
+    if (!(caps & HW_CAP_ZOOM)) {    /* an SBC, the stub: the IQ is decimated here, by feed() */
+        /* Narrower bins hold less noise: lifted back, as for a base that decimates itself */
+        zoom_db = 3.0f * log2f(z);
+        floor_reset = true;
         set_zoom(z);
         return;
     }
@@ -685,8 +725,6 @@ static void on_filter_change(Subject *subj, void *user_data) {
     int32_t low   = cfg_sm.cp_cur_filter_low.get();
     int32_t high  = cfg_sm.cp_cur_filter_high.get();
     int32_t shift = cfg_sm.p_band_if_shift.get();
-
-    dial_at = shift;
 
     switch (cfg_sm.cp_cur_mode.get()) {
         case radio_mode_lsb:
@@ -750,16 +788,18 @@ void dsp_init() {
     sp_tx = new Panorama(SPECTRUM_NFFT);
     wf_rx = new Panorama(WATERFALL_NFFT);
     wf_tx = new Panorama(WATERFALL_NFFT);
-    closeup = new Closeup();
     psd_sp_rx = new PsdFrames(RADIO_SAMPLES);
     psd_sp_tx = new PsdFrames(RADIO_SAMPLES);
     psd_wf_rx = new PsdFrames(RADIO_SAMPLES);
     psd_wf_tx = new PsdFrames(RADIO_SAMPLES);
     std::fill(sp_shown, sp_shown + SPECTRUM_NFFT, (float)S_MIN);
 
-    dc_block = iirfilt_cccf_create_dc_blocker(0.005f);
+    /* DC blocker, the IQ at 256 kS/s: alpha 0.0002 puts its corner near 8 Hz (0.005 was ~200 Hz),
+     * so the notch it leaves on the dongle's LO - hidden under the VFO line at zoom 1 - stays under
+     * a pixel even at zoom 16, where 200 Hz was a tens-of-pixels dark band by the line (#22) */
+    dc_block = iirfilt_cccf_create_dc_blocker(0.0002f);
     settle = settle_frames();
-    sp_time = wf_time = floor_time = get_time();
+    sp_time = wf_time = sm_time = floor_time = get_time();
 
     /* Decoders: 1/4 of the capture rate, DC removed under 50 Hz */
     audio       = (float *)malloc(AUDIO_CAPTURE_RATE * sizeof(float));
@@ -770,6 +810,7 @@ void dsp_init() {
     cfg_sm.p_spectrum_show.subscribe_and_notify(on_spectrum_show);
     cfg_sm.p_walkie.subscribe(on_spectrum_show);
     cfg_sm.p_mode_zoom.subscribe_and_notify(on_zoom_change);
+    cfg_sm.p_gain_trim.subscribe_and_notify(on_gain_trim_change);
 
     cfg_sm.p_band_if_shift.subscribe(on_filter_change);
     cfg_sm.cp_cur_filter_low.subscribe(on_filter_change);
@@ -779,6 +820,10 @@ void dsp_init() {
     cfg_sm.cp_fg_freq.subscribe(on_freq_change);
 #ifdef BOARD_X6200
     cfg_sm.p_key_vol.subscribe_and_notify(on_key_vol_change);
+#endif
+
+#ifdef BOARD_RTLSDR
+    rx_demod_init();
 #endif
 
     ready = true;
