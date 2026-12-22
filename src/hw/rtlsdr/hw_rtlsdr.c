@@ -806,6 +806,8 @@ void hw_poweroff(void) {
     fprintf(stderr, "hw_rtlsdr: power off\n");
     if (dev) {
         rtlsdr_cancel_async(dev);
+        if (reader_up)
+            rtlsdr_cancel_async(dev);
         reader_stop();
         rtlsdr_close(dev);
         dev = NULL;
@@ -858,20 +860,34 @@ bool hw_flow_read(hw_pack_t *p) {
     int32_t want = atomic_load(&requested_hz);
     if (dev && (want != center_hz || retry_ns)) {
         if (now < retry_ns) {
-            usleep(1000);
+            /* Do not spin the radio thread while the tuner is retrying. */
+            usleep(5000);
             return false;
         }
+        /*
+         * librtlsdr has already submitted several asynchronous USB transfers.
+         * Merely emptying our ring does not prevent a transfer submitted before
+         * the tune from entering it afterwards. Stop the async engine first;
+         * this is also important when a fast Band sequence changes the request
+         * again while the PLL is settling.
+         */
+        reader_stop();
+        ring_flush();
+        rtlsdr_reset_buffer(dev);
         int direct = rtlsdr_get_direct_sampling(dev);
         int rc = rtlsdr_set_center_freq(dev, (uint32_t)want);
         if (rc != 0) {
             fprintf(stderr, "hw_rtlsdr: tune to %d Hz failed: %d\n", want, rc);
             retry_ns = now + 250000000ULL;
+            reader_start();
             return false;
         }
         if (direct > 0 && rtlsdr_get_direct_sampling(dev) == 0) {
             rtlsdr_set_tuner_gain_mode(dev, 1);
             rtlsdr_set_tuner_gain(dev, atomic_load(&applied_gain_db10));
         }
+        rtlsdr_reset_buffer(dev);
+        reader_start();
         center_hz = want;
         /* A small step keeps the stream whole: the ring's old-centre IQ is mislabelled by
          * only the step, for a moment. A jump across the dial (another band, a click) empties
