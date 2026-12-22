@@ -192,10 +192,11 @@ radio_agc_t hw_agc_mode(void);
 int32_t hw_rf_gain_db10(void);
 
 #ifdef BOARD_RTLSDR
-/* The RTL-SDR's anti-alias FIR response at |hz| from the centre, as the dB to add back to a
- * power-in-dB bin so the waterfall's and the trace's noise floor reads flat across the whole
- * span (dsp.cpp). Measured on the board the roll-off reads at -20*log10|H(f)|, half the
- * power response, so that is what it returns; capped well inside the stopband.
+/* The RTL-SDR's anti-alias FIR response at |hz| from the centre, as the dB to add back to a bin
+ * so the waterfall's and the trace's noise floor reads flat across the span (dsp.cpp): the display
+ * shows a bin's power, so that is -20*log10|H(f)|. Capped at the filter's transition edge,
+ * +-120 kHz - past it the bin is stopband noise, and a bigger boost lifted the retune's transient
+ * into the picture as a bright flash on both edges.
  * Display only: the demodulator works at the centre, where the filter is flat */
 float hw_antialias_gain_db(int32_t hz);
 #endif

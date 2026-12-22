@@ -392,19 +392,19 @@ static void decim_reset(void) {
 
 /* The decimator's amplitude response, for the display (the waterfall and the spectrum trace).
  * The FIR is flat to about +-101 kHz and falls through its transition band (decim_init), so the
- * picture's outer ~20% reads low: its edges look less sensitive than its middle. The display
- * shows a bin's power, |FFT|^2, and the decimated stream is the input through this FIR, so a bin
- * reads |H(f)|^2 of what the antenna carried: -20*log10|H(f)|^2 = -40*log10|H(f)| dB is what a
- * power-in-dB display would need. Measured on the board, though, the floor's falloff is only
- * HALF that: -20*log10|H(f)| (about -3 dB at +-112 kHz, -15 dB at +-120 kHz, the scale being
- * nonlinear in colour but the edge of the picture reads at the amplitude, not the power, of the
- * roll-off), so hw_antialias_gain_db() returns the smaller figure - what a flat noise floor
- * needs to read flat to the edges again. The correction is capped at AA_MAX_DB: beyond it the
- * bin is the folded noise of the stopband anyway, and a big boost there would lift an out-of-band
- * carrier's leakage (the Wi-Fi and FM at the band edges) into the picture.
- * Display only: the demodulator works at the centre, where the filter is flat (rx_demod.cpp) */
+ * picture's outer ~20% reads low: its edges look less sensitive than its middle, and
+ * hw_antialias_gain_db() is what a flat noise floor needs to read flat to the edges again. The
+ * display shows a bin's power, |FFT|^2, and the decimated stream is the input through this FIR,
+ * so the floor's own roll-off is -20*log10|H(f)| (about 4 dB at +-112 kHz, 16 dB at +-120 kHz,
+ * measured on the board).
+ * The correction is capped at AA_MAX_DB, at the transition edge: past +-120 kHz the bin is the
+ * FIR's stopband - folded noise and the tuner's spurs, with nothing in band to restore - and a
+ * big boost there lifted the retune's own transient into the picture. On a SMALL dial step the
+ * ring is not flushed (RETUNE_FLUSH_HZ, hw_flow_read), so that burst reaches the display, and the
+ * correction is symmetric, so it read as a bright flash on BOTH edges. Capping at the transition
+ * edge keeps the floor flat where the filter still passes and leaves the stopband to itself (F18) */
 #define AA_STEPS    256
-#define AA_MAX_DB   40.0f               /* |H| = 0.01: past the transition, in the stopband */
+#define AA_MAX_DB   16.0f               /* the transition edge: +-120 kHz, |H| ~ -16 dB */
 static float aa_db[AA_STEPS + 1];
 static bool  aa_ready;
 
