@@ -1,0 +1,491 @@
+% rebase('base.html', title='Display')
+<h2><svg class="i"><use href="#i-monitor"/></svg>Display</h2>
+<p class="sub">How the radio's screen looks (Settings &rarr; Display), and a few station options of the other tabs. Every change is applied on the radio as you make it and each row says so (Applied on the radio, or why not); Theme, Spectrum and Spectrum height restart the radio's screen for a few seconds.</p>
+
+<style>
+.dp-grid{columns:2 430px;column-gap:18px}
+/* cards, rows, switches, segmented buttons and ranges are in base.css */
+/* S-meter preview */
+.prev{display:flex;justify-content:center;padding:14px 20px 4px}
+.prev svg{width:260px;max-width:100%;height:auto;border-radius:8px;border:1px solid var(--line)}
+.dp-foot{display:flex;align-items:center;gap:10px;margin-top:6px;min-height:24px}
+.col{display:flex;align-items:center;gap:8px}
+.col input[type=color]{width:38px;height:30px;padding:0;border:1px solid var(--line);border-radius:6px;background:none}
+.col input[type=color]:disabled{opacity:.35}
+/* Boot picture: the screen's 5:3 at the card's width */
+.bp-prev{display:block;width:100%;max-width:400px;aspect-ratio:5/3;margin:0 0 12px;border-radius:8px;border:1px solid var(--line);background:#08090c;object-fit:contain}
+.bp-prev[hidden]{display:none}
+#bp_now.note{color:var(--err)}
+/* The own TX list (#247) */
+#tx_own textarea{width:100%;resize:vertical;margin-top:8px;background:#0b1422;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px 11px;font:13px/1.4 ui-monospace,monospace}
+#tx_own_now{margin:8px 0 0;font-size:13px;color:var(--dim)}
+#tx_own_now.note{color:var(--err)}
+</style>
+
+<div class="dp-foot"><span class="status" id="status" style="margin-left:0"></span></div>
+<div class="dp-grid" id="cards"></div>
+
+<!-- Not a GUI option: the web server keeps it (/api/boot_picture), so it works with the radio's screen down too -->
+<div class="dp-grid">
+<section class="dp-card" id="bootpic">
+<div class="dp-head"><span class="dp-ico"><svg class="i"><use href="#i-image"/></svg></span><div><h3>Boot picture<span class="eff">Takes effect: at the next start</span></h3><p>On the screen while the radio starts: the built-in logo, or a picture of your own</p></div></div>
+<div class="dp-body">
+<img class="bp-prev" id="bp_img" alt="The picture the radio starts with" hidden>
+<p id="bp_now"></p>
+<p class="sub">A PNG of 800x480 pixels, the screen's size, up to 2 MB. It is kept on the card's DATA partition, so updates leave it as it is, and the Backup takes it along. Default goes back to the built-in logo.</p>
+<input type="file" id="bp_file" accept="image/png,.png" aria-label="Your picture, a PNG of 800x480">
+<div class="actions">
+  <button id="bp_upload" class="primary"><svg class="i"><use href="#i-upload"/></svg>Upload</button>
+  <button id="bp_default">Default</button>
+  <span class="status" id="bp_status"></span>
+</div>
+</div>
+</section>
+</div>
+
+<script>
+const ICONS = {
+  look: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r="1.5"/><circle cx="17.5" cy="10.5" r="1.5"/><circle cx="8.5" cy="7.5" r="1.5"/><circle cx="6.5" cy="12.5" r="1.5"/><path d="M12 2a10 10 0 1 0 0 20c1.1 0 2-.9 2-2 0-.5-.2-1-.5-1.3-.3-.4-.5-.8-.5-1.3 0-1.1.9-2 2-2h2.4A5.6 5.6 0 0 0 22 9.8C22 5.5 17.5 2 12 2z"/></svg>',
+  meter: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 15a9 9 0 0 1 18 0"/><path d="M12 15l4-5"/><circle cx="12" cy="15" r="1.4"/><path d="M5.6 9.6l1 1M18.4 9.6l-1 1M12 6v1.4"/></svg>',
+  wf: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 8v8M10 10v6M13 7v9M16 11v5"/></svg>',
+  layers: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/></svg>',
+  sun: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
+  text: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3M11 8v6M8 11h6"/></svg>',
+  antenna: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="10" r="1.4"/><path d="M12 11.4V21M8.5 6.5a5 5 0 0 0 0 7M15.5 6.5a5 5 0 0 1 0 7M5.6 3.6a9 9 0 0 0 0 12.8M18.4 3.6a9 9 0 0 1 0 12.8"/></svg>',
+  tx: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 7l-5 14M12 7l5 14M9 15h6"/><circle cx="12" cy="6" r="1.4"/><path d="M15.5 3.5a4 4 0 0 1 0 5M8.5 3.5a4 4 0 0 0 0 5M18.5 1.5a7 7 0 0 1 0 9M5.5 1.5a7 7 0 0 0 0 9"/></svg>'
+};
+
+/* [icon, title, note, rows]; row: [name, label, hint, kind, extra]
+ * kind: sw (on/off), seg (labels), sel (labels), range ([min, max, step, scale, unit, the label of min if any]), theme,
+ * color (0xRRGGBB, -1 the theme's; extra: the label of -1). A row the radio does not report is not
+ * shown (wr12: the X6200 only), nor a card left without rows */
+const CARDS = [
+  ["look", "Theme", "Colours, buttons and fonts of every screen", [
+    ["theme", "Theme", "The radio's screen restarts with the new one", "theme"]]],
+  ["meter", "S-meter", "The signal meter in the top bar", [
+    ["smeter_needle", "S-meter type", "Bars, or a needle on a dial", "seg", ["Bars", "Needle"]],
+    ["smeter_color", "Colours", "Theme as it is, or green → yellow → red along the scale or with the signal", "seg", ["Theme", "Scale", "Level"]],
+    ["smeter_lamp", "Needle lamp", "An amber dial lit from behind, as the old analog meters", "sw"],
+    ["smeter_bar_color", "Meter colour", "With the theme colours: the bars or the needle scale up to S9", "color", "Theme"],
+    ["swr_color", "SWR colour", "The SWR bar while transmitting; yellow and red above 2 and 3 stay", "color", "Theme"]], "preview"],
+  ["wf", "Spectrum and waterfall", "How the waterfall moves and reads", [
+    ["spectrum_show", "Spectrum", "The spectrum above the waterfall; the radio's screen restarts", "sw"],
+    ["spectrum_filled", "Spectrum fill", "The area under the trace filled", "sw"],
+    ["spectrum_peak", "Spectrum peaks", "The peaks held for a moment", "sw"],
+    ["spectrum_height", "Spectrum height", "Taller spectrum, shorter waterfall; the radio's screen restarts", "range", [60, 160, 4, 1, " px"]],
+    ["spectrum_line_color", "Trace colour", "The theme's, or your own", "color", "Theme"],
+    ["spectrum_fill_color", "Fill colour", "As the trace, or your own", "color", "As trace"],
+    ["spectrum_fill_gradient", "Fill gradient", "The fill fading to the background at the bottom", "sw"],
+    ["spectrum_fill_level", "Fill by level", "Each height of the fill in the waterfall's colour for its level, weak at the foot, strong up high; over the fill colour and the gradient", "sw"],
+    ["filter_color", "Filter colour", "The receive filter's passband on the spectrum and the waterfall", "sel", ["Theme", "Blue", "Cyan", "Green", "Yellow", "Orange", "Red", "Violet", "White"]],
+    ["filter_shade", "Filter shade", "How strongly the shade is drawn; Edges draws only the passband's two edges, the signals inside clear", "sel", ["Edges", "25 %", "50 %", "75 %", "Full"]],
+    ["filter_shade_where", "Shaded part", "Where the filter shade goes: over the passband, or over the rest of the view with the passband clear", "seg", ["Passband", "Outside"]],
+    ["wf_palette", "Waterfall colours", "The theme's, or one of these", "sel", ["Theme", "Classic", "Gauss", "Grey", "Fire", "Ice", "Rainbow"]],
+    ["wf_mode", "Mode", "Centered keeps the VFO in the middle, Fixed keeps the span", "seg", ["Centered", "Fixed"]],
+    ["wf_fixed_jump", "Jump at", "Fixed: the view moves on when the VFO line is 40% of the span from the centre, or when the passband or the line reaches the screen's edge (100 Hz from it)", "sel", ["40%", "Passband", "Line"]],
+    ["wf_fixed_after", "Jump to", "Fixed: the line back in the centre, at the other edge to tune on across the screen, or kept at the edge with the view scrolling along", "sel", ["Center", "Other edge", "Scroll"]],
+    ["wf_speed", "Speed", "Lines a second, slow to fast", "range", [1, 5, 1, 1, ""]],
+    ["auto_level", "Auto level", "Follows the noise floor by itself", "sw"],
+    ["auto_level_offset", "Auto level offset", "Darker or brighter than the noise", "range", [-150, 150, 5, 10, " dB"]],
+    ["wf_center_line", "Center line", "A line on the VFO", "sw"],
+    ["wf_zoom", "Zoom", "Zoom with the waterfall instead of the span", "sw"],
+    ["wf_smooth", "Smooth scroll", "Scrolls by pixels instead of lines", "sw"],
+    ["wf_3d", "3D", "The last seconds as traces one behind the other, the newest in front; not with Amber Trey, whose display covers the waterfall", "sw"],
+    ["wf_3d_colors", "3D colours", "3D: by signal strength, the waterfall's, or blue", "sel", ["Strength", "Waterfall", "Blue"]],
+    ["wf_3d_depth", "3D depth", "3D: the traces shown, every third line", "range", [8, 64, 4, 1, " traces"]],
+    ["wf_3d_tilt", "3D tilt", "3D: seen from the front (tall traces) to from above (more depth)", "range", [0, 10, 1, 1, ""]],
+    ["wf_3d_floor", "3D floor", "3D: how high the noise sits as a low base under the signals; 0: none, the noise cut away", "range", [0, 40, 2, 1, ""]],
+    ["wf_3d_range", "3D range", "3D: the dB above the noise floor at the full height; less makes weak signals taller", "range", [20, 60, 5, 1, " dB"]],
+    ["wf_3d_peak", "3D peaks", "3D: the newest trace's peaks held a moment", "sw"],
+    ["wf_3d_glide", "3D glide", "3D: the traces move back smoothly, so many pictures a second (fewer: less CPU); off: a step at each line, the least CPU", "seg", ["Off", "30/s", "20/s", "15/s"]],
+    ["wf_closeup", "Close-up", "3D: a fine waterfall around the VFO above it, this wide, to tune onto a signal (X6100)", "sel", ["Off", "2 kHz", "5 kHz", "10 kHz"]],
+    ["walkie_wf", "Walkie mini waterfall", "The Walkie Talkie screen: a small waterfall in the bandscope's frame in place of its trace", "sw"]]],
+  ["layers", "On the waterfall", "What is drawn over it", [
+    ["band_plan", "Band plan", "The plan's segments on top", "sw"],
+    ["band_region", "Plan", "", "sel", ["Auto", "Region 1", "Region 2", "Region 3", "US Extra", "US Advanced", "US General", "US Technician"]],
+    ["cluster_spots_wf", "Cluster spots", "The calls at their frequencies", "sw"],
+    ["cluster_column", "Cluster column", "The spot list on the right", "sw"]]],
+  ["sun", "Backlight", "Screen and button lights", [
+    ["bright_normal", "Brightness", "", "range", [-1, 9, 1, 1, ""]],
+    ["bright_idle", "Brightness when idle", "The level the screen dims to after Idle after", "range", [-1, 9, 1, 1, ""]],
+    ["bright_timeout", "Idle after", "Seconds without a key or the knob; Off: the screen never dims, it stays at its brightness", "range", [0, 120, 5, 1, " s", "Off"]],
+    ["bright_buttons", "Button lights", "", "sel", ["Always off", "Always on", "Temporarily on"]],
+    ["screen_saver", "Screensaver", "Over the screen after a time without use; a key, a knob or TX ends it, and that key or turn only wakes the screen", "sel", ["None", "Matrix rain"]],
+    ["screen_saver_min", "Screensaver after", "Minutes without a key, a knob or TX", "range", [1, 120, 1, 1, " min"]],
+    ["screen_saver_speed", "Rain speed", "How fast the Matrix rain falls: Slow takes twice as long, Very slow three times", "sel", ["Normal", "Slow", "Very slow"]],
+    ["screen_off_min", "Screen off after", "Minutes without a key or the knob, 0 never; a screensaver shows until then; the next key wakes it", "range", [0, 120, 1, 1, " min"]],
+    ["screen_off_always", "Screen always off", "A radio run from the knob or a browser; POWER shows the screen for a while, no screensaver", "sw"],
+    ["panel_stripes", "Panel stripes fix", "For a screen with vertical coloured stripes in its darkest shades (some newer X6100s): the radio's display engine sends those shades out a little lighter, which clears the stripes. Off on a screen without them", "sw"]]],
+  ["remote", "Remote station", "A radio run from a browser or a TCI client", [
+    ["speaker_off", "Speaker always off", "The speaker and the TX monitor stay silent whatever the volume; the sound to the browser, TCI and Bluetooth headphones goes on", "sw"]]],
+  ["antenna", "Receiver", "What the radio receives above HF", [
+    ["wr12", "WR12 on HOST", "Xiegu's WR12 receiver on the HOST port: 54 MHz-1 GHz to receive, never to transmit. The radio tunes it and listens through it from 54 MHz up, and transmits nothing meanwhile; the band keys and the band plan take its bands (2 m, 70 cm)", "sw"]]],
+  ["tx", "Transmitter", "Where the radio may transmit (Settings → TX Cal)", [
+    ["tx_ranges", "TX ranges", "Ham bands: every region's amateur bands, the switch below goes past them. South Korea: only the Korean amateur ranges, 160 to 6 m. Own list: only the ranges of the list below. With either of those the switch below never goes past them; on a transverter the radio's own output, its IF, is what counts", "sel", ["Ham bands", "South Korea", "Own list"]],
+    ["tx_outside_bands", "TX outside ham bands", "Off: PTT, the apps, CW, the tuners and the SWR scan only on the amateur bands and a transverter's range; the hand mic, VOX and the KEY jack held at 0 W elsewhere. On: wherever the radio can transmit, only for operators licensed there (MARS, CAP). Receive-only ranges stay receive only", "sw"]], "ranges"],
+  ["text", "Text and info", "What the screen shows bigger", [
+    ["indep_vfo", "Independent VFOs", "VFO A and VFO B each keep their own band, frequency and mode; A=B copies everything", "sw"],
+    ["birdie_marks", "Birdies", "The radio's own carriers found by Birdie Cal: marked on the waterfall, and notched out of the passband", "seg", ["Off", "Marks", "Marks + notch"]],
+    ["mode_from_plan", "Mode from band plan", "Turning the knob into another band plan segment sets its mode: CW there, the sideband in the phone part", "sw"],
+    ["zoom_step_per_mode", "Zoom and step per mode", "Each mode keeps its own waterfall zoom and tuning step; off: one zoom and one step for every mode, a mode change keeps them", "sw"],
+    ["step_per_zoom", "Step per zoom", "Each waterfall zoom keeps its own tuning step: the step last used at that zoom comes back with it. Off: the step stays as it is when the zoom changes", "sw"],
+    ["freq_step_lo", "Tuning steps from", "The smallest tuning step FST, a keyboard's + and _ and a knob's Step go to; FST goes round from the largest back to it", "sel", ["10 Hz", "100 Hz", "500 Hz", "1 kHz", "5 kHz", "10 kHz", "25 kHz", "100 kHz"]],
+    ["freq_step_hi", "Tuning steps to", "The largest tuning step FST, a keyboard's + and _ and a knob's Step go to; FST goes round from it back to the smallest", "sel", ["10 Hz", "100 Hz", "500 Hz", "1 kHz", "5 kHz", "10 kHz", "25 kHz", "100 kHz"]],
+    ["power_display", "Power display", "The box at the top right: the battery's charge with the time left or to full, the battery's and the supply's voltages, the two in turn every 5 s, or the charge with the supply's voltage", "sel", ["% + time", "Volts", "Alternate", "% + V"]],
+    ["callsign_show", "Callsign", "Your callsign (Settings → General → STATION) small on the main screen: in front of the locator in the frequency strip, hidden while a split needs the room; Black Metal and Total Black: in the second row at the top after BW IF STEP, with the locator beside it (a green dot while it is the GPS's); Amber Trey: under the display. On the boot logo too, from the next start", "sw"],
+    ["freq_one_dot", "Frequency", "How the main screen writes a frequency: with a point after the kHz too, or as one decimal number in MHz. The frequency strip with the other VFO, the tag over the full-screen waterfall, the big frequency, the TX panel's line, the walkie screen and the VFO lines of the cluster and list windows", "sel", ["14.074.000", "14.074000"]],
+    ["cw_tune_place", "CW tune and WPM", "In CW: the CW Tuner's bars and the decoder's speed over the spectrum, or in the frequency strip between the band and the frequency, smaller where it has less room; back on the spectrum while the strip has no room (a split with LOCK on) or a window is open; Black Metal, Total Black and Amber Trey keep them where they are", "sel", ["Spectrum", "Frequency strip"]],
+    ["clock_12h", "12-hour clock", "The time at the top right as 1:05 PM; off: 13:05", "sw"],
+    ["icon_menus", "Icon menus", "APP, Modes and the Settings rail as grids of icons; off: the old text menus", "sw"],
+    ["knob_info", "Knob info", "The value shown while a knob turns", "sw"],
+    ["buttons_hide", "Hide buttons", "The main screen's five buttons and the knob lines over them hidden after so long without a key, the waterfall down to the bottom; any key brings them back, F1-F5 only that", "seg", ["Off", "3 s", "5 s", "10 s"]],
+    ["knob_lines_stay", "Keep knob lines", "With Hide buttons on: the two knob lines stay where they are when the buttons hide, so VOL and the MFK show their control and value there, not on the message line", "sw"],
+    ["knob_press_next", "Knob press: next control", "A short press of VOL or the MFK takes the next control on its list, ready to turn, as the stock firmware does; a long press switches between changing the value and choosing the control (on the cluster column it tunes to the spot). Off: a press does that switch", "sw"],
+    ["mfk_rings", "MFK rings", "The X6200's lower knob has two rings. Stock: the outer ring is the MFK (it changes the value or chooses the control, and walks lists and menus) and the inner ring steps the MFK's control. Swapped: the inner ring is the MFK and the outer ring steps the control", "seg", ["Stock", "Swapped"]],
+    ["digi_text_compact", "Decoder text", "CW and RTTY text: large, or compact with more lines", "seg", ["Large", "Compact"]],
+    ["mag_freq", "Magnify frequency", "Big frequency while tuning", "sw"],
+    ["mag_info", "Magnify info", "A short note when a key switches the VFO, split, the AGC, PRE, ATT or the ATU", "sw"],
+    ["mag_alc", "TX panel", "The big panel while transmitting: power, SWR and ALC, the frequency and the time on the air (the radio's Popups TX). Off, the S-meter box shows the readings instead (the apps keep their TX strip); a TUNE for an external tuner still brings up the panel", "sw"]]]
+];
+
+let D = {};
+
+var showStatus = function(text, error=false) {
+  const el = $("#status");
+  el.toggleClass("error", error);
+  el.html('<span class="dot"></span>').append(document.createTextNode(text));
+}
+
+const RESTARTS = {theme: 1, spectrum_show: 1, spectrum_height: 1};   /* the radio's screen restarts for these */
+const ROWS = {};
+CARDS.forEach(function(c) { c[3].forEach(function(o) { ROWS[o[0]] = o; }); });
+
+/* The row's own word on it: Saving..., Applied on the radio, Failed (the control back to what the radio has) */
+var rowState = function(name, st, text) {
+  const row = $("#row-" + name);
+  let el = row.find(".rst");
+  if (!el.length) el = $("<span class='rst'>").appendTo(row.find(".dp-ctl"));
+  el.attr("data-st", st).text(st === "failed" ? "Failed: " + text : text || {saving: "Saving...", applied: "Applied on the radio"}[st] || "");
+}
+
+var send = function(payload, done, fail) {
+  $.ajax({
+    url: "/api/display", type: "POST", data: JSON.stringify(payload),
+    contentType: "application/json; charset=utf-8", dataType: "json", timeout: X6100_WAIT_MS,
+    success: function() {
+      showStatus(payload.name === "theme" ? "Theme set: the radio's screen is restarting" : "Applied on the radio");
+      if (done) done();
+    },
+    error: function(xhr, why) { const m = x6100FailText(xhr, why); showStatus(m, true); if (fail) fail(m); }
+  });
+}
+
+var setVal = function(name, v) {
+  const old = D[name];
+  D[name] = v;
+  rowState(name, "saving");
+  send({name: name, val: v}, function() {
+    rowState(name, "applied", RESTARTS[name] ? "Applied: the radio's screen restarts" : "Applied on the radio");
+    if (name === "bright_normal" && D.bright_idle > v) {    /* the radio brought the idle level down with it */
+      D.bright_idle = v;
+      $("#row-bright_idle .dp-ctl").empty().append(control(ROWS.bright_idle));
+    }
+    if (name === "band_region" || name === "tx_ranges") setTimeout(reread, 500);   /* the plan, the own list as read */
+  }, function(msg) {
+    /* not taken: the control shows what the radio still has */
+    D[name] = old;
+    $("#row-" + name + " .dp-ctl").empty().append(control(ROWS[name]));
+    rowState(name, "failed", msg);
+    refresh();
+  });
+  refresh();
+}
+
+var control = function(o) {
+  const name = o[0], kind = o[3], extra = o[4], id = "opt-" + name;
+  if (kind === "sw") {
+    const box = $("<label class='sw'>").attr("title", o[1]);
+    $("<input type='checkbox' role='switch'>").attr({id: id, "aria-label": o[1]}).prop("checked", !!D[name])
+      .on("change", function() { setVal(name, this.checked ? 1 : 0); }).appendTo(box);
+    return box.append("<i></i>");
+  }
+  if (kind === "seg") {
+    const seg = $("<div class='seg' role='group'>").attr("aria-label", o[1]);
+    extra.forEach(function(t, i) {
+      $("<button type='button'>").text(t).attr("aria-pressed", D[name] === i ? "true" : "false")
+        .on("click", function() { seg.children().attr("aria-pressed", "false"); $(this).attr("aria-pressed", "true"); setVal(name, i); })
+        .appendTo(seg);
+    });
+    return seg;
+  }
+  if (kind === "color") {
+    const own = D[name] >= 0, hex = function(v) { return "#" + ("00000" + v.toString(16)).slice(-6); };
+    const pick = $("<input type='color'>").attr({id: id, "aria-label": o[1]}).val(own ? hex(D[name]) : "#40c0ff")
+      .prop("disabled", !own).on("change", function() { setVal(name, parseInt(this.value.slice(1), 16)); });
+    const seg = $("<div class='seg' role='group'>").attr("aria-label", o[1]);
+    [extra, "Own"].forEach(function(t, i) {
+      $("<button type='button'>").text(t).attr("aria-pressed", (i === 1) === own ? "true" : "false")
+        .on("click", function() {
+          seg.children().attr("aria-pressed", "false"); $(this).attr("aria-pressed", "true");
+          pick.prop("disabled", i === 0);
+          setVal(name, i === 0 ? -1 : parseInt(pick.val().slice(1), 16));
+        }).appendTo(seg);
+    });
+    return $("<div class='col'>").append(seg, pick);
+  }
+  if (kind === "sel" || kind === "theme") {
+    const sel = $("<select>").attr({id: id, "aria-label": o[1]});
+    (kind === "theme" ? D.themes : extra).forEach(function(t, i) { sel.append($("<option>").val(kind === "theme" ? t : i).text(t)); });
+    sel.val(kind === "theme" ? D.theme : D[name]);
+    return sel.on("change", function() {
+      if (kind === "theme") {
+        const old = D.theme, sel2 = this;
+        D.theme = this.value; rowState("theme", "saving");
+        send({name: "theme", theme: this.value}, function() { rowState("theme", "applied", "Applied: the radio's screen restarts"); refresh(); },
+             function(msg) { D.theme = old; sel2.value = old; rowState("theme", "failed", msg); });
+      } else setVal(name, parseInt(this.value, 10));
+    });
+  }
+  const [min, max, step, scale, unit, atMin] = extra;
+  const out = $("<output>"), show = function(v) {
+    out.text(atMin && +v === min ? atMin : (scale === 1 ? v : (v / scale).toFixed(1)) + unit);
+  };
+  const r = $("<input type='range'>").attr({id: id, min: min, max: max, step: step, "aria-label": o[1]}).val(D[name]);
+  show(D[name]);
+  r.on("input", function() { show(this.value); }).on("change", function() { setVal(name, parseInt(this.value, 10)); });
+  return $("<div class='rng'>").append(r, out);
+}
+
+/* A small S-meter, as the radio draws it with these choices (the default theme's colours) */
+var preview = function() {
+  const needle = D.smeter_needle === 1, lamp = needle && D.smeter_lamp === 1, col = lamp ? 0 : D.smeter_color || 0, lvl = 0.6;
+  const ok = [136, 255, 136], warn = [255, 176, 64], tx = [255, 64, 64];
+  const own = D.smeter_bar_color >= 0 ? "#" + ("00000" + D.smeter_bar_color.toString(16)).slice(-6) : "#aaaaaa";
+  const mix = function(a, b, t) { return "rgb(" + a.map(function(v, i) { return Math.round(v + (b[i] - v) * t); }) + ")"; };
+  const ramp = function(u) { return u < .5 ? mix(ok, warn, u * 2) : mix(warn, tx, (u - .5) * 2); };
+  let s = '<svg viewBox="0 0 260 70" role="img" aria-label="S-meter preview"><defs><linearGradient id="pg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a3f47"/><stop offset="1" stop-color="#23272d"/></linearGradient></defs><radialGradient id="pl" cx="50%" cy="110%" r="90%"><stop offset="0" stop-color="#ffe2a8"/><stop offset=".55" stop-color="#e0a048"/><stop offset="1" stop-color="#9a5e1c"/></radialGradient><rect width="260" height="70" fill="url(#' + (lamp ? "pl" : "pg") + ')"/>';
+  if (needle) {
+    const R = 198, CX = 130, CY = 24 + R, A0 = -32, A1 = 32;
+    const pt = function(a, r) { const t = a * Math.PI / 180; return [CX + r * Math.sin(t), CY - r * Math.cos(t)]; };
+    for (let k = 0; k < 32; k++) {
+      const u = (k + .5) / 32, a = A0 + 64 * k / 32, b = A0 + 64 * (k + 1) / 32, p = pt(a, R), q = pt(b, R);
+      const c = col === 1 ? ramp(u) : col === 2 ? (u <= lvl ? ramp(lvl) : "#555a62") : lamp ? (u < .7 ? "#1a1006" : "#b01e10") : (u < .7 ? own : "#e02020");
+      s += '<path d="M' + p[0] + ' ' + p[1] + ' A' + R + ' ' + R + ' 0 0 1 ' + q[0] + ' ' + q[1] + '" stroke="' + c + '" stroke-width="' + (u < .7 ? 3 : 5) + '" fill="none"/>';
+    }
+    [["S1", 0], ["3", .175], ["5", .35], ["7", .525], ["9", .7], ["+20", .85], ["+40", 1]].forEach(function(l) {
+      const p = pt(A0 + 64 * l[1], R + 13);
+      s += '<text x="' + p[0] + '" y="' + (p[1] + 5) + '" fill="' + (lamp ? (l[1] > .7 ? "#b01e10" : "#1a1006") : "#ffffff") + '" font-size="14" text-anchor="middle" font-family="system-ui">' + l[0] + '</text>';
+    });
+    const t = pt(A0 + 64 * lvl, R + 2);
+    s += '<line x1="' + CX + '" y1="' + CY + '" x2="' + t[0] + '" y2="' + t[1] + '" stroke="' + (lamp ? "#1a1006" : col ? "#ffffff" : "#ff4040") + '" stroke-width="4" stroke-linecap="round"/>';
+  } else {
+    const n = 25, sw = (260 - 38) / (n - 1), bw = sw * .55;
+    for (let i = 0; i < n; i++) {
+      const u = i / (n - 1);
+      if (u > lvl) break;
+      const c = col === 1 ? ramp(u) : col === 2 ? ramp(lvl) : (u < .66 ? own : mix([32, 192, 64], [224, 32, 32], (u - .66) / .34));
+      s += '<rect x="' + (16 + i * sw - bw / 2) + '" y="6" width="' + bw + '" height="37" fill="' + c + '"/>';
+    }
+    [["S1", 0], ["3", 4], ["5", 8], ["7", 12], ["9", 16], ["+20", 20], ["+40", 24]].forEach(function(l) {
+      s += '<text x="' + (16 + l[1] * sw) + '" y="27" fill="#fff" font-size="14" text-anchor="middle" font-family="system-ui" stroke="#30353c" stroke-width="3" paint-order="stroke">' + l[0] + '</text>';
+    });
+  }
+  return s + '</svg>';
+}
+
+/* The band plan in use, and what Auto finds on the radio (from its GPS, locator, country or callsign, else the region
+ * it had last: "last") */
+const PLAN_HOW = {gps: "the GPS", qth: "the locator", country: "the country", call: "the callsign"};
+var planHint = function() {
+  const how = PLAN_HOW[D.band_region_how];
+  const auto = "Region " + D.band_region_auto + (how ? " from " + how + " " + D.band_region_at
+    : D.band_region_how === "last" ? ", the last one it had: no GPS, locator, country or callsign now"
+    : ", no GPS, locator, country or callsign");
+  return D.band_region ? "In use: " + ROWS.band_region[4][D.band_region_now] + " (Auto would take " + auto + ")" : "Auto: " + auto;
+}
+
+var reread = function() {
+  $.ajax({url: "/api/display", dataType: "json", success: function(d) { D = d; refresh(); }});
+}
+
+/* Rows that only matter with another option on. Amber Trey draws no 3D: there 3D shows off and greyed, as on the
+ * radio, and the radio keeps its setting for the other themes */
+var refresh = function() {
+  const amber = String(D.theme).toLowerCase() === "amber trey";   /* the GUI's name match ignores case */
+  $("#row-auto_level_offset").toggleClass("off", !D.auto_level);
+  $("#row-wf_fixed_jump, #row-wf_fixed_after").toggleClass("off", D.wf_mode !== 1);
+  $("#row-wf_3d").toggleClass("off", amber);
+  $("#opt-wf_3d").prop({checked: !!D.wf_3d && !amber, disabled: amber});
+  $("#row-wf_3d_colors, #row-wf_3d_depth, #row-wf_3d_tilt, #row-wf_3d_floor, #row-wf_3d_range, #row-wf_3d_peak, #row-wf_3d_glide, #row-wf_closeup").toggleClass("off", !D.wf_3d || amber);
+  $("#row-spectrum_filled, #row-spectrum_peak, #row-spectrum_height, #row-spectrum_line_color").toggleClass("off", !D.spectrum_show);
+  $("#row-spectrum_fill_color, #row-spectrum_fill_gradient, #row-spectrum_fill_level").toggleClass("off", !D.spectrum_show || !D.spectrum_filled);
+  $("#row-smeter_bar_color").toggleClass("off", D.smeter_color !== 0 || (D.smeter_needle === 1 && D.smeter_lamp === 1));
+  $("#row-smeter_lamp").toggleClass("off", D.smeter_needle !== 1);
+  $("#row-smeter_color").toggleClass("off", D.smeter_needle === 1 && D.smeter_lamp === 1);
+  $("#row-bright_idle").toggleClass("off", D.bright_timeout === 0);        /* Idle after Off: never dimmed */
+  $("#row-screen_saver").toggleClass("off", D.screen_off_always === 1);    /* always off: dark, no screensaver */
+  $("#row-screen_saver_min").toggleClass("off", !D.screen_saver || D.screen_off_always === 1);
+  $("#row-screen_saver_speed").toggleClass("off", D.screen_saver !== 1 || D.screen_off_always === 1);
+  if ("band_region" in D) {
+    $("#opt-band_region option[value=0]").text("Auto (Region " + D.band_region_auto + ")");
+    let hint = $("#row-band_region .dp-lbl span");
+    if (!hint.length) hint = $("<span>").appendTo("#row-band_region .dp-lbl");
+    hint.text(planHint());
+  }
+  $("#prev").html(preview());
+  ownNote();     /* editable whatever is chosen: a list can be made ready before Own list is chosen */
+}
+
+/* The own TX list (#247): the file on the radio's DATA partition, edited here. Save writes it and has the radio read it
+ * at once; what the radio took (D.tx_own_*) is said under it, the lines it could not read too */
+var ownNote = function() {
+  if (!("tx_own_count" in D)) return;
+  const n = D.tx_own_count, bad = D.tx_own_bad;
+  let t = D.tx_own_missing ? "No list on the radio yet" : n ? "The radio has " + n + " range" + (n > 1 ? "s" : "") + " from it" : "The radio found no range in it";
+  if (bad) t += "; line " + D.tx_own_first_bad + (bad > 1 ? " and " + (bad - 1) + " more" : "") + " not read";
+  if (!n) t += ": with Own list chosen it transmits nowhere";
+  $("#tx_own_now").toggleClass("note", !n || !!bad).text(t + ".");
+}
+
+var ownStatus = function(text, error=false) {
+  const el = $("#tx_own_status");
+  el.toggleClass("error", error);
+  el.html('<span class="dot"></span>').append(document.createTextNode(text));
+}
+
+var ownList = function() {
+  const box = $("<div class='dp-body' id='tx_own'>");
+  const ta = $("<textarea id='tx_own_text' rows='6' spellcheck='false' autocomplete='off' autocapitalize='off'>")
+    .attr({"aria-label": "Own TX list", placeholder: "# 40 m and 20 m only\n7.000-7.200\n14.000-14.350"});
+  const save = $("<button type='button' class='primary'>").text("Save");
+  box.append($("<div class='dp-lbl'>").append($("<b>").text("Own list"), $("<span>").text("One range a line in MHz, from-to, both edges in: 7.000-7.200; a # starts a comment. Kept on the DATA partition as tx_ranges.conf, which SSH can edit too (then Read again in Settings → TX Cal). Outside the amateur bands a range transmits only with TX outside ham bands on")),
+    ta, $("<p id='tx_own_now'>"), $("<div class='actions'>").append(save, $("<span class='status' id='tx_own_status'>")));
+  save.on("click", function() {
+    save.prop("disabled", true);
+    ownStatus("Saving...");
+    $.ajax({url: "/api/tx_ranges", type: "POST", data: JSON.stringify({text: ta.val()}),
+      contentType: "application/json; charset=utf-8", dataType: "json", timeout: X6100_WAIT_MS,
+      success: function(st) { Object.assign(D, st); ownNote(); ownStatus("Saved and read by the radio"); },
+      error: function(xhr, why) { ownStatus(x6100FailText(xhr, why), true); },
+      complete: function() { save.prop("disabled", false); }});
+  });
+  $.ajax({url: "/api/tx_ranges", dataType: "json", timeout: X6100_WAIT_MS, success: function(r) { ta.val(r.text); },
+    error: function(xhr, why) { ownStatus(x6100FailText(xhr, why), true); }});
+  return box;
+}
+
+/* The apps of the radio's APP menu (Settings → Apps, #351): D.apps is [name in the setting, name, 1 hidden] for each
+ * app that can be hidden, as the radio has them, so an app a later version brings is here without a change. A switch
+ * each, on for shown; Show all brings every one back */
+var appsHidden = function() {
+  const n = D.apps.filter(function(a) { return a[2]; }).length;
+  return n ? n + " hidden" : "None hidden";
+}
+
+var appsCard = function() {
+  const card = $("<section class='dp-card' id='apps'>");
+  card.append($("<div class='dp-head'>").append($("<div class='dp-ico' aria-hidden='true'>").html(ICONS.layers),
+    $("<div>").append($("<h3>").text("Apps"), $("<p>").text("The apps in the radio's APP grid and on its APP button pages"))));
+  const count = $("<span>").text(appsHidden());
+  const all = $("<button type='button'>").text("Show all").on("click", function() {
+    rowState("apps_show_all", "saving");
+    send({name: "apps_show_all", val: 1}, function() {
+      D.apps.forEach(function(a) { a[2] = 0; $("#opt-app-" + a[0]).prop("checked", true); });
+      count.text(appsHidden());
+      rowState("apps_show_all", "applied");
+    }, function(msg) { rowState("apps_show_all", "failed", msg); });
+  });
+  card.append($("<div class='dp-row'>").attr("id", "row-apps_show_all").append(
+    $("<div class='dp-lbl'>").append($("<b>").text("Hidden apps"), count,
+      $("<span>").text("Off takes an app out of the APP grid and the APP pages, the others close up. A key given to it in Settings → Keys still opens it, and an app that is running goes on. Settings is always shown.")),
+    $("<div class='dp-ctl'>").append(all)));
+  D.apps.forEach(function(a) {
+    const row = "app-" + a[0], box = $("<label class='sw'>").attr("title", a[1]);
+    $("<input type='checkbox' role='switch'>").attr({id: "opt-" + row, "aria-label": a[1]}).prop("checked", !a[2])
+      .on("change", function() {
+        const el = this, hide = el.checked ? 0 : 1;
+        rowState(row, "saving");
+        send({name: "app_hide", app: a[0], val: hide}, function() { a[2] = hide; count.text(appsHidden()); rowState(row, "applied"); },
+             function(msg) { el.checked = !a[2]; rowState(row, "failed", msg); });
+      }).appendTo(box);
+    card.append($("<div class='dp-row'>").attr("id", "row-" + row).append(
+      $("<div class='dp-lbl'>").append($("<b>").text(a[1])), $("<div class='dp-ctl'>").append(box.append("<i></i>"))));
+  });
+  return card;
+}
+
+var render = function() {
+  const cards = $("#cards").empty();
+  CARDS.forEach(function(c) {
+    const rows = c[3].filter(function(o) { return o[0] in D; });
+    if (!rows.length) return;
+    const card = $("<section class='dp-card'>");
+    const head = $("<div class='dp-head'>").append($("<div class='dp-ico' aria-hidden='true'>").html(ICONS[c[0]]),
+      $("<div>").append($("<h3>").text(c[1]), $("<p>").text(c[2])));
+    card.append(head);
+    if (c[4] === "preview") card.append($("<div class='prev' id='prev'>"));
+    rows.forEach(function(o) {
+      const lbl = $("<div class='dp-lbl'>").append($("<b>").text(o[1]).append(RESTARTS[o[0]] ? $("<span class='eff'>").text("Takes effect: now, the screen restarts") : ""));
+      if (o[2]) lbl.append($("<span>").text(o[2]));
+      card.append($("<div class='dp-row'>").attr("id", "row-" + o[0]).append(lbl, $("<div class='dp-ctl'>").append(control(o))));
+    });
+    if (c[4] === "ranges" && "tx_ranges" in D) card.append(ownList());
+    cards.append(card);
+  });
+  if (Array.isArray(D.apps) && D.apps.length) cards.append(appsCard());
+  refresh();
+  showStatus("Read from the radio");
+}
+
+$.ajax({url: "/api/display", dataType: "json", success: function(d) { D = d; render(); },
+  error: function(xhr) { showStatus(xhr.responseJSON ? xhr.responseJSON.msg : "Radio not reachable", true); }});
+
+/* Boot picture: what the radio starts with, an upload, Default */
+var bpStatus = function(text, error=false) {
+  const el = $("#bp_status");
+  el.toggleClass("error", error);
+  el.html('<span class="dot"></span>').append(document.createTextNode(text));
+}
+
+var bpShow = function(st) {
+  $("#bp_img").attr("src", "/api/boot_picture/png?" + Date.now());
+  const about = [st.size, st.date].filter(Boolean).join(", ");
+  const now = !st.own ? "The radio starts with the built-in logo."
+    : st.error ? "Your picture" + (about ? " (" + about + ")" : "") + ", but the radio can't show it and starts with the built-in logo: " + st.error
+    : "The radio starts with your picture (" + about + ").";
+  $("#bp_now").toggleClass("note", !!(st.own && st.error)).text(now);
+  $("#bp_default").prop("disabled", !st.own);
+}
+
+var bpLoad = function() {
+  $.ajax({url: "/api/boot_picture", dataType: "json", timeout: X6100_WAIT_MS, success: bpShow,
+    error: function(xhr, why) { bpStatus(x6100FailText(xhr, why), true); }});
+}
+
+$("#bp_img").on("load", function() { $(this).prop("hidden", false); })
+  .on("error", function() { $(this).prop("hidden", true); });   /* none (the web server on a PC) */
+
+$("#bp_upload").on("click", function() {
+  const f = $("#bp_file")[0].files[0];
+  if (!f) { bpStatus("Choose a picture first", true); return; }
+  const fd = new FormData();
+  fd.append("file", f);
+  $("#bp_upload").prop("disabled", true);
+  bpStatus("Uploading...");
+  $.ajax({url: "/api/boot_picture", type: "POST", data: fd, processData: false, contentType: false, dataType: "json",
+    timeout: X6100_WAIT_MS,
+    success: function(st) { bpShow(st); bpStatus("Saved: the radio starts with it from the next start"); $("#bp_file").val(""); },
+    error: function(xhr, why) { bpStatus(x6100FailText(xhr, why), true); },
+    complete: function() { $("#bp_upload").prop("disabled", false); }});
+});
+
+$("#bp_default").on("click", function() {
+  if (!confirm("Remove your boot picture? The radio starts with the built-in logo again.")) return;
+  bpStatus("Removing...");
+  $.ajax({url: "/api/boot_picture", type: "DELETE", dataType: "json", timeout: X6100_WAIT_MS,
+    success: function(st) { bpShow(st); bpStatus("Removed: the built-in logo from the next start"); },
+    error: function(xhr, why) { bpStatus(x6100FailText(xhr, why), true); }});
+});
+
+bpLoad();
+</script>

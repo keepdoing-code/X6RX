@@ -1,0 +1,242 @@
+% rebase('base.html', title='Memories')
+<h2><svg class="i"><use href="#i-bookmark"/></svg>Memories</h2>
+<p class="sub">MEM slots are the radio's MEM 1-9 buttons (hold to save, tap to load). Channels are the named list in APP → Channels. A row is saved with its own Save, or all at once; a cleared slot or a deleted channel can be brought back for twenty seconds.</p>
+
+<section class="dp-card">
+<div class="dp-head"><span class="dp-ico"><svg class="i"><use href="#i-bookmark"/></svg></span><div><h3>MEM slots</h3><p>The MEM 1-9 buttons: hold to save, tap to load</p></div></div>
+<div class="dp-body tbl">
+<div class="table-wrap">
+<table id="slots">
+  <thead>
+    <tr><th>#</th><th class="freq">Freq, MHz</th><th>Mode</th><th>AGC</th><th>PRE</th><th>ATT</th><th></th></tr>
+  </thead>
+  <tbody></tbody>
+</table>
+</div>
+<div class="actions"><span class="status" id="status_slots"></span></div>
+</div>
+</section>
+
+<section class="dp-card">
+<div class="dp-head"><span class="dp-ico"><svg class="i"><use href="#i-list"/></svg></span><div><h3>Channels</h3><p>The named list in APP → Channels. A name that starts with WEFAX also puts the channel in the WeFax app's Freq. list: give it the dial, 1.5 kHz below the fax station (7.7935 for a station on 7.795 MHz). Opens: the app a press on the channel in APP → Channels opens before it tunes there (RTTY, WeFax, NAVTEX or SSTV), for a broadcast you listen to in that app; the hand mic's UP/DOWN and the Scanner only tune</p></div><div class="dp-x"><button id="add" class="primary"><svg class="i"><use href="#i-plus"/></svg>Add</button></div></div>
+<div class="dp-body tbl">
+<div class="table-wrap">
+<table id="channels">
+  <thead>
+    <tr><th>Name</th><th class="freq">Freq, MHz</th><th>Mode</th><th>AGC</th><th>PRE</th><th>ATT</th><th>Opens</th><th></th></tr>
+  </thead>
+  <tbody></tbody>
+</table>
+</div>
+<div class="actions"><span class="status" id="status_channels"></span></div>
+</div>
+</section>
+
+<script src="/static/js/edit_flow.js?v=3"></script>
+<script>
+// Same names as x6100_mode_t / x6100_agc_t
+const MODES = ["LSB", "LSB-D", "USB", "USB-D", "CW", "CWR", "AM", "NFM", "SAM", "WFM"];
+const AGCS = ["OFF", "SLOW", "FAST", "AUTO"];
+// The apps a channel may open when it is recalled on the radio (apps.py CHANNEL_APPS, #346): what channels.json's
+// "app" says, and the app's name; "" is no app
+const APPS = [["", "No app"], ["RTTY", "RTTY"], ["WEFAX", "WeFax"], ["NAVTEX", "NAVTEX"], ["SSTV", "SSTV"]];
+// What the radio tunes for a MEM slot or a channel, MHz, the lowest and the highest (apps.py TUNE_RANGES: on the
+// X6100 not 55-70)
+const TUNE_MHZ = [{{mhz[0]}}, {{mhz[1]}}];
+let max = 100;
+let shownList = [];   // the channel list as the page shows it, from the radio's last answer
+const slotsBody = $("#slots>tbody"), chBody = $("#channels>tbody");
+EditFlow.effect($("#slots").closest(".dp-card").find("h3"), "at the next tap of the MEM button");
+EditFlow.effect($("#channels").closest(".dp-card").find("h3"), "on the radio within a few seconds, unless APP → Channels is open there: a change made in it then writes its list over the page's changes");
+
+var showStatus = function(kind, text, error=false) {
+  const el = $("#status_" + kind);
+  el.toggleClass("error", error);
+  el.html('<span class="dot"></span>').append(document.createTextNode(text));
+}
+
+var select = function(values, current) {
+  const el = $("<select>");
+  values.forEach(function(v) { el.append($("<option>").text(v).prop("selected", v == current)); });
+  return el;
+}
+
+var button = function(cls, icon, title) {
+  return $("<button class='action'>").addClass(cls).attr("title", title).append($("<i>").addClass(icon));
+}
+
+// Row with editable fields; d.frequency is Hz or null
+var makeRow = function(d, named) {
+  const row = $("<tr>");
+  const cell = function(el) { row.append($("<td>").append(el)); return el; };
+  if (named) cell($("<input class='name' maxlength='31' pattern='[ -~]*' autocomplete='off'>").val(d.name));
+  else row.append($("<td>").text(d.id));
+  // Shown in MHz, at least 3 decimals and up to 6, so 14,074,500 Hz reads 14.0745 (audit A13)
+  const shown = d.frequency ? (d.frequency / 1e6).toFixed(6).replace(/(\.\d{3}\d*?)0+$/, "$1") : "";
+  cell($("<input class='freq' type='number' step='any'>").attr({min: TUNE_MHZ[0], max: TUNE_MHZ[1]}).val(shown).data({hz: d.frequency, shown: shown}));
+  row.children().last().addClass("freq_cell");
+  cell(select(MODES, d.mode || "USB").addClass("mode"));
+  cell(select(AGCS, d.agc || "AUTO").addClass("agc"));
+  cell($("<input class='pre' type='checkbox'>").prop("checked", !!d.pre));
+  cell($("<input class='att' type='checkbox'>").prop("checked", !!d.att));
+  if (named) {
+    // An app this page does not know (a later version's) stays chosen as it is, and stays in the file
+    const app = d.app || "", el = $("<select class='app' title='The app a press on this channel in APP → Channels opens'>");
+    APPS.concat(APPS.some(function(a) { return a[0] === app; }) ? [] : [[app, app + " (not in this version)"]])
+        .forEach(function(a) { el.append($("<option>").val(a[0]).text(a[1]).prop("selected", a[0] === app)); });
+    cell(el);
+  }
+  return row;
+}
+
+var readRow = function(row, named) {
+  // The hertz as they were unless the field was edited: a saved name or mode never rounds the frequency
+  const fi = row.find(".freq"), fv = fi.val();
+  const d = {
+    frequency: fv === fi.data("shown") && fi.data("hz") ? fi.data("hz") : Math.round(parseFloat(fv) * 1e6),
+    mode: row.find(".mode").val(), agc: row.find(".agc").val(),
+    pre: row.find(".pre").prop("checked"), att: row.find(".att").prop("checked"),
+  };
+  if (named) { d.name = row.find(".name").val(); d.app = row.find(".app").val(); }
+  return d;
+}
+
+/* type url payload, then done(list), one request of the table at a time (EditFlow.ajax); on an error the
+ * row of the save tk (EditFlow.submit) says why and keeps what was typed. 409: the channel list changed since
+ * the page showed it and nothing was changed; the radio's list comes with it, the drafts kept. url can be a
+ * function, called when the request's turn comes: it gives {url, payload}, or null to send nothing */
+var call = function(kind, type, url, payload, tk, done) {
+  EditFlow.ajax(kind === "slots" ? slotsBody : chBody, function() {
+    const to = typeof url === "function" ? url() : {url: url, payload: payload};
+    return to && {
+      url: to.url, type: type, data: to.payload ? JSON.stringify(to.payload) : undefined,
+      contentType: "application/json; charset=utf-8", dataType: "json", timeout: X6100_WAIT_MS,
+      success: function(r) { done(r); },
+      error: function(xhr, why) {
+        const msg = x6100FailText(xhr, why);
+        if (xhr.status === 409 && kind === "channels" && xhr.responseJSON && xhr.responseJSON.channels) renderChannels(xhr.responseJSON);
+        if (tk && $("tr[data-tk='" + tk + "']").length) EditFlow.failed(tk, msg); else showStatus(kind, msg, true);
+      }
+    };
+  });
+}
+
+var slotText = function(s) { return "MEM " + s.id + (s.frequency ? " (" + (s.frequency / 1e6).toFixed(3) + " MHz " + s.mode + ")" : ""); }
+
+var renderSlots = function(data) {
+  return EditFlow.rebuild(slotsBody, function() {
+    slotsBody.empty();
+    data.slots.forEach(function(s) {
+      const row = makeRow(s, false).attr("data-key", String(s.id));
+      const actions = $("<td class='action-cell'>").appendTo(row);
+      const save = function() {
+        const tk = EditFlow.submit(row); if (!tk) return;
+        call("slots", "PUT", "/api/memories/" + s.id, readRow(row, false), tk, function(r) { EditFlow.saved(tk, function() { return renderSlots(r)[String(s.id)]; }); });
+      };
+      actions.append(button("save", "si-disk", "Save").on("click", save));
+      actions.append(" ", button("remove", "si-trash", "Clear").prop("disabled", !s.frequency).on("click", function() {
+        if (!EditFlow.confirmDelete(slotText(s), "The MEM " + s.id + " button then holds nothing.")) return;
+        call("slots", "DELETE", "/api/memories/" + s.id, null, null, function(r) {
+          renderSlots(r);
+          EditFlow.undo($("#status_slots"), "Cleared " + slotText(s) + ".", function() {
+            call("slots", "PUT", "/api/memories/" + s.id, {frequency: s.frequency, mode: s.mode, agc: s.agc, pre: s.pre, att: s.att}, null, function(r2) { renderSlots(r2); showStatus("slots", "Brought back"); });
+          });
+        });
+      }));
+      EditFlow.watch(row, save);
+      slotsBody.append(row);
+    });
+  });
+}
+
+// The table is built again for each answer: later leads from a row to the one built for the same channel, by
+// its key (of two alike the first to the first)
+const later = new WeakMap();
+var renderChannels = function(data) {
+  max = data.max;
+  shownList = data.channels;
+  if (data.error) showStatus("channels", data.error, true);   // channels.json the radio can't read either: left alone
+  const before = chBody.children("tr").get(), built = {};
+  const rows = EditFlow.rebuild(chBody, function() { chBody.empty(); data.channels.forEach(function(c, i) { chBody.append(channelRow(c, i, data.channels)); }); });
+  chBody.children("tr").each(function() { const k = $(this).attr("data-key"); (built[k] = built[k] || []).push(this); });
+  before.forEach(function(el) { const k = $(el).attr("data-key"), now = k && built[k] && built[k].shift(); if (now && now !== el) later.set(el, now); });
+  return rows;
+}
+
+// The row a click was on, as the page shows it now (the answers to the page's changes before it may have moved
+// or renamed its channel); null once its channel is no longer in the list
+var liveRow = function(row) {
+  let el = row[0];
+  while (el && el.parentNode !== chBody[0]) el = later.get(el);
+  return el ? $(el) : null;
+}
+var gone = function() { showStatus("channels", "That channel is no longer in the list: nothing was changed", true); return null; }
+
+var chanText = function(c) { return '"' + c.name + '" (' + (c.frequency / 1e6).toFixed(3) + " MHz " + c.mode + ")"; }
+
+// i is null for a new, not yet saved channel; list is the radio's list it is in. The row's key is what names
+// the channel on the radio, not its place: a delete above it moves it without losing its draft. A change to
+// the channel says which one it means (was, past: as the page shows them), so one made on a list that changed
+// meanwhile changes nothing (409) rather than another channel. Its place, was and past are taken when it goes
+// out, after the answers to the page's own changes before it: a Save then an Up before the answer moves the
+// channel as saved, and Up twice moves it two places
+var channelRow = function(c, i, list) {
+  const row = makeRow(c, true).attr("data-key", i === null ? "" : c.name + "|" + c.frequency + "|" + c.mode).data({chan: c, place: i});
+  const actions = $("<td class='action-cell'>").appendTo(row);
+  const move = function(by) {
+    call("channels", "POST", function() {
+      const now = liveRow(row); if (!now) return gone();
+      const at = now.data("place"), to = at + by;
+      if (to < 0 || to >= shownList.length) return null;   // at the end already: a move before this one took it there
+      return {url: "/api/channels/" + at + "/move", payload: {to: to, was: now.data("chan"), past: shownList[to]}};
+    }, null, null, renderChannels);
+  };
+  if (i !== null) {
+    actions.append(button("up", "", "Up").text("↑").prop("disabled", i == 0).on("click", function() { move(-1); }));
+    actions.append(" ", button("down", "", "Down").text("↓").prop("disabled", i == list.length - 1).on("click", function() { move(1); }));
+  }
+  const save = function() {
+    const tk = EditFlow.submit(row); if (!tk) return;
+    const d = readRow(row, true), key = d.name + "|" + d.frequency + "|" + d.mode;
+    if (i === null) call("channels", "POST", "/api/channels", d, tk, function(r) { EditFlow.saved(tk, function() { row.remove(); return renderChannels(r)[d.name.trim() + "|" + d.frequency + "|" + d.mode]; }); });
+    else call("channels", "PUT", function() {
+      const now = liveRow(row); if (!now) return gone();
+      return {url: "/api/channels/" + now.data("place"), payload: Object.assign({was: now.data("chan")}, d)};
+    }, null, tk, function(r) {
+      // A rename or a new mode gives the row another key: a change clicked meanwhile finds the channel by later
+      const was = liveRow(row);
+      EditFlow.saved(tk, function() { const now = renderChannels(r)[key]; if (was && now && !later.has(was[0])) later.set(was[0], now[0]); return now; });
+    });
+  };
+  actions.append(" ", button("save", "si-disk", "Save").on("click", save));
+  actions.append(" ", button("remove", "si-trash", "Delete").on("click", function() {
+    if (i === null) { row.remove(); EditFlow.tools(null, chBody); return; }
+    if (!EditFlow.confirmDelete("the channel " + chanText(c), "It is gone from APP → Channels on the radio.")) return;
+    let was = c;
+    call("channels", "DELETE", function() {
+      const now = liveRow(row); if (!now) return gone();
+      was = now.data("chan");
+      return {url: "/api/channels/" + now.data("place"), payload: {was: was}};
+    }, null, null, function(r) {
+      renderChannels(r);
+      // Undo hands back what the answer gave: the entry as channels.json had it, put back at its place there
+      EditFlow.undo($("#status_channels"), "Deleted " + chanText(was) + ".", function() {
+        call("channels", "POST", "/api/channels/restore", r.deleted, null, function(r2) { renderChannels(r2); showStatus("channels", "Brought back"); });
+      });
+    });
+  }));
+  EditFlow.watch(row, save);
+  if (i === null) EditFlow.state(row, "unsaved");
+  return row;
+}
+
+$("#add").on("click", function() {
+  if (chBody.children("tr").length >= max) return showStatus("channels", "At most " + max + " channels", true);
+  const row = channelRow({name: ""}, null, []);
+  chBody.append(row);
+  row.find("input").first().focus();
+});
+
+$.get('/api/memories', {}, renderSlots);
+$.get('/api/channels', {}, renderChannels);
+</script>

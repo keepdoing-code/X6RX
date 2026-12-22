@@ -1,0 +1,100 @@
+2026-11-22 10:22:04.618 [+0.000s] [INF] [engine] Logger initialised (min_level=INFO)
+2026-11-22 10:22:04.618 [+0.000s] [INF] [engine] Mercury 1.9.25 (git 33efac4e)
+2026-11-22 10:22:04.618 [+0.000s] [INF] [engine] Initialising audio I/O (subsystem=8)
+2026-11-22 10:22:04.618 [+0.000s] [INF] [audio-host] Audio from the host program (8 kHz)
+2026-11-22 10:22:04.618 [+0.000s] [INF] [engine] Initialising modem (mode=12)
+2026-11-22 10:22:04.618 [+0.000s] [INF] [modem] Created data buffers for ARQ and BROADCAST datalink, tx/rx paths.
+2026-11-22 10:22:04.622 [+0.004s] [INF] [modem] Initialized persistent mode pool (16 modes: DATAC16/DATAC15/DATAC13/DATAC4/DATAC3/DATAC1/DATAC17/QAM16C2/MFSK/MFSK500/DATAC17W/QAM16C2W/DATAN1/QAM16N1/QAM16N2/MFSK2K), frames per burst: 1
+2026-11-22 10:22:04.622 [+0.004s] [INF] [modem] Active FreeDV mode at startup: 12 (DATAC3), verbosity: 0
+2026-11-22 10:22:04.622 [+0.004s] [INF] [modem] Modem expects sample rate: 8000 Hz
+2026-11-22 10:22:04.622 [+0.004s] [INF] [modem] Modem payload bytes per frame: 126
+2026-11-22 10:22:04.622 [+0.004s] [INF] [modem] Split control/data mode switching: ENABLED
+2026-11-22 10:22:04.622 [+0.004s] [INF] [arq-bus] Initialized channel bus
+2026-11-22 10:22:04.622 [+0.004s] [INF] [arq] Event loop started
+2026-11-22 10:22:04.622 [+0.004s] [INF] [arq] ARQ initialized (frame=126 mode=12)
+2026-11-22 10:22:04.622 [+0.004s] [INF] [arq] My callsign: N0AAA
+2026-11-22 10:22:04.622 [+0.004s] [INF] [bcast] Starting broadcast system...
+2026-11-22 10:22:04.622 [+0.004s] [INF] [bcast] Broadcast frame alignment OK (FreeDV mode 12, hermes mode 1): 126 bytes.
+2026-11-22 10:22:04.622 [+0.004s] [INF] [engine] Initialising TCP interfaces (arq=18300, bc=18100)
+2026-11-22 10:22:04.622 [+0.004s] [INF] [tcp-ctl] Listening on 127.0.0.1 TCP port 18300
+2026-11-22 10:22:04.622 [+0.004s] [INF] [tcp-data] Listening on 127.0.0.1 TCP port 18301
+x6x00-mercury: connected to /run/ardop.sock
+2026-11-22 10:22:04.632 [+0.014s] [INF] [engine] Initialising the UI (tls=0, waterfall=0)
+2026-11-22 10:22:04.632 [+0.014s] [INF] [ui-host] UI traffic goes through the host program
+2026-11-22 10:22:04.632 [+0.014s] [INF] [ui-comm] UI transport ready
+2026-11-22 10:22:04.632 [+0.014s] [INF] [tcp-bcast] Waiting for a client to connect...
+2026-11-22 10:22:04.632 [+0.014s] [INF] [ui-comm] Publisher thread started
+2026-11-22 10:22:04.632 [+0.014s] [INF] [engine] Mercury engine initialised
+2026-11-22 10:22:04.632 [+0.014s] [INF] [ui-comm] Publisher started - sending status every 500ms
+2026-11-22 10:22:04.819 [+0.202s] [INF] [tcp-ctl] Control client connected
+2026-11-22 10:22:04.819 [+0.202s] [INF] [tcp-ctl] Command received: PUBLIC ON
+2026-11-22 10:22:04.819 [+0.202s] [INF] [tcp-ctl] Command received: CWID ON
+2026-11-22 10:22:04.819 [+0.202s] [INF] [tcp-ctl] CWID ON: Mercury sends no CW ID
+2026-11-22 10:22:04.819 [+0.202s] [INF] [tcp-ctl] Command received: COMPRESSION TEXT
+2026-11-22 10:22:04.819 [+0.202s] [INF] [tcp-ctl] Command received: MYCALL N0AAA
+2026-11-22 10:22:04.819 [+0.202s] [INF] [tcp-ctl] Command received: LISTEN OFF
+2026-11-22 10:22:04.819 [+0.202s] [INF] [arq] My callsign: N0AAA
+2026-11-22 10:22:04.820 [+0.202s] [INF] [tcp-ctl] Command received: VERSION
+2026-11-22 10:22:04.821 [+0.203s] [INF] [tcp-ctl] Control client closed the connection
+2026-11-22 10:22:04.821 [+0.203s] [INF] [tcp-ctl] Control client disconnected
+2026-11-22 10:22:04.931 [+0.313s] [INF] [tcp-ctl] Control client connected
+2026-11-22 10:22:04.931 [+0.313s] [INF] [tcp-data] Data client connected
+2026-11-22 10:22:04.931 [+0.313s] [INF] [tcp-ctl] Command received: PUBLIC ON
+2026-11-22 10:22:04.931 [+0.313s] [INF] [tcp-ctl] Command received: CWID ON
+2026-11-22 10:22:04.931 [+0.313s] [INF] [tcp-ctl] CWID ON: Mercury sends no CW ID
+2026-11-22 10:22:04.931 [+0.313s] [INF] [tcp-ctl] Command received: COMPRESSION TEXT
+2026-11-22 10:22:04.931 [+0.313s] [INF] [tcp-ctl] Command received: MYCALL N0AAA
+2026-11-22 10:22:04.931 [+0.313s] [INF] [tcp-ctl] Command received: LISTEN OFF
+2026-11-22 10:22:04.931 [+0.313s] [INF] [arq] My callsign: N0AAA
+2026-11-22 10:22:04.931 [+0.313s] [INF] [tcp-ctl] Command received: VERSION
+2026-11-22 10:22:04.971 [+0.354s] [INF] [tcp-ctl] Command received: BW2300
+2026-11-22 10:22:04.972 [+0.354s] [INF] [tcp-ctl] Command received: P2P SESSION
+2026-11-22 10:22:04.972 [+0.354s] [INF] [tcp-ctl] Command received: CONNECT N0AAA N0BBB
+2026-11-22 10:22:04.977 [+0.359s] [INF] [radio] TX enabled (PTT ON)
+2026-11-22 10:22:08.687 [+4.070s] [INF] [radio] TX disabled (PTT OFF)
+2026-11-22 10:22:12.829 [+8.211s] [INF] [arq] Connected to N0BBB
+2026-11-22 10:22:12.834 [+8.216s] [INF] [arq-fsm] carousel: NAV headers below 0 dB
+2026-11-22 10:22:13.790 [+9.172s] [INF] [radio] TX enabled (PTT ON)
+2026-11-22 10:22:17.501 [+12.883s] [INF] [radio] TX disabled (PTT OFF)
+2026-11-22 10:22:22.612 [+17.994s] [INF] [radio] TX enabled (PTT ON)
+2026-11-22 10:22:25.902 [+21.284s] [INF] [radio] TX disabled (PTT OFF)
+2026-11-22 10:22:31.414 [+26.797s] [INF] [radio] TX enabled (PTT ON)
+2026-11-22 10:22:34.705 [+30.087s] [INF] [radio] TX disabled (PTT OFF)
+2026-11-22 10:22:39.818 [+35.200s] [INF] [radio] TX enabled (PTT ON)
+2026-11-22 10:22:43.108 [+38.490s] [INF] [radio] TX disabled (PTT OFF)
+2026-11-22 10:22:49.122 [+44.504s] [INF] [radio] TX enabled (PTT ON)
+2026-11-22 10:22:52.413 [+47.796s] [INF] [radio] TX disabled (PTT OFF)
+2026-11-22 10:22:57.524 [+52.906s] [INF] [radio] TX enabled (PTT ON)
+2026-11-22 10:22:58.563 [+53.946s] [INF] [tcp-ctl] Command received: DISCONNECT
+2026-11-22 10:22:58.564 [+53.946s] [INF] [arq-fsm] DISCONNECT deferred until delivered (up to 161 s)
+2026-11-22 10:23:00.814 [+56.196s] [INF] [radio] TX disabled (PTT OFF)
+2026-11-22 10:23:05.849 [+61.231s] [INF] [arq-fsm] Teardown starts (caller), 7285 ms after the host's DISCONNECT
+2026-11-22 10:23:06.573 [+61.955s] [INF] [radio] TX enabled (PTT ON)
+2026-11-22 10:23:10.283 [+65.665s] [INF] [radio] TX disabled (PTT OFF)
+2026-11-22 10:23:11.808 [+67.190s] [INF] [arq-fsm] Disconnect finalized (peer ack)
+2026-11-22 10:23:11.808 [+67.190s] [INF] [arq] Disconnected
+2026-11-22 10:23:11.880 [+67.262s] [INF] [tcp-ctl] Command received: BW2300
+2026-11-22 10:23:12.880 [+68.262s] [INF] [tcp-data] Data client closed the connection
+2026-11-22 10:23:12.880 [+68.262s] [INF] [tcp-data] Data client disconnected
+2026-11-22 10:23:12.880 [+68.262s] [INF] [tcp-ctl] Control client closed the connection
+2026-11-22 10:23:12.880 [+68.262s] [INF] [tcp-ctl] Control client disconnected
+2026-11-22 10:23:12.909 [+68.291s] [INF] [tcp-ctl] Control client connected
+2026-11-22 10:23:12.909 [+68.291s] [INF] [tcp-ctl] Command received: MYCALL N0AAA
+2026-11-22 10:23:12.909 [+68.291s] [INF] [arq] My callsign: N0AAA
+2026-11-22 10:23:12.909 [+68.291s] [INF] [tcp-ctl] Command received: LISTEN ON
+2026-11-22 10:23:12.909 [+68.291s] [INF] [tcp-ctl] Command received: CONNECT N0AAA N0BBB
+2026-11-22 10:23:12.915 [+68.297s] [INF] [radio] TX enabled (PTT ON)
+2026-11-22 10:23:16.625 [+72.007s] [INF] [radio] TX disabled (PTT OFF)
+2026-11-22 10:23:20.768 [+76.150s] [INF] [arq] Connected to N0BBB
+2026-11-22 10:23:20.771 [+76.153s] [INF] [arq-fsm] carousel: NAV headers below 0 dB
+x6x00-mercury: stopping
+2026-11-22 10:23:20.825 [+76.207s] [INF] [engine] Shutting down
+2026-11-22 10:23:20.826 [+76.208s] [INF] [modem-rx] decoder worker exit (mode=100)
+2026-11-22 10:23:20.826 [+76.208s] [INF] [modem-rx] decoder worker exit (mode=103)
+2026-11-22 10:23:20.826 [+76.208s] [INF] [modem-rx] decoder worker exit (mode=22)
+2026-11-22 10:23:20.827 [+76.209s] [INF] [modem-rx] decoder worker exit (mode=23)
+2026-11-22 10:23:20.924 [+76.306s] [INF] [tcp-ctl] Control client disconnected
+2026-11-22 10:23:20.924 [+76.306s] [INF] [arq-fsm] DISCONNECT deferred until delivered (up to 161 s)
+2026-11-22 10:23:20.926 [+76.308s] [INF] [ui-comm] Shut down
+2026-11-22 10:23:20.926 [+76.308s] [INF] [engine] Mercury engine shut down
+Loaded configuration from /run/winlink/mercury.ini

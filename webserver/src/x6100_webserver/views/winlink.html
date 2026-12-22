@@ -1,0 +1,367 @@
+% rebase('base.html', title='Winlink')
+<h2><svg class="i"><use href="#i-file"/></svg>Winlink</h2>
+<p class="sub">Winlink email over HF from the radio alone, with no computer: <a href="https://getpat.io">Pat</a> is the mail program, its mailbox a web page you open on a phone or a laptop on the radio's network; ARDOP is the modem, or Mercury or XARA (both experimental; XARA speaks VARA HF), through the radio's own audio. When Pat calls a gateway, the radio tunes to it and switches to USB-D. Off by default: when off, Pat and the modem do not run.</p>
+
+<div class="dp-card" id="notice" style="display:none">
+  <div class="dp-body" id="notice-text" style="color:var(--err)"></div>
+</div>
+
+<div class="dp-card">
+  <div class="dp-head"><span class="dp-ico"><svg class="i"><use href="#i-file"/></svg></span><div><h3>Winlink<span class="eff">Takes effect: at once</span></h3><p>Pat and the modem on the radio: ARDOP (ardopcf), Mercury (x6x00-mercury) or XARA (xara)</p></div></div>
+  <div class="dp-row">
+    <div class="dp-lbl"><b>Enabled</b><span>Starts with the radio, also after a new card image</span></div>
+    <div class="dp-ctl"><label class="sw" title="Enabled"><input id="enabled" type="checkbox" role="switch" aria-label="Enabled"><i></i></label></div>
+  </div>
+  <div class="dp-row"><div class="dp-lbl"><b>Status</b></div><div class="dp-ctl" id="text">-</div></div>
+  <div class="dp-row">
+    <div class="dp-lbl"><b>Mailbox</b><span>Pat's own page, on port <span id="port">8080</span> of the radio: write and read your mail, choose a gateway and connect</span></div>
+    <div class="dp-ctl" id="mailbox"><a class="btn primary" id="open" target="_blank" rel="noopener" style="display:none">Open the mailbox</a><span id="nomailbox">-</span></div>
+  </div>
+  <div class="dp-body" style="border-top:1px solid #1a283c">
+    <div class="actions" style="margin-top:0"><span class="status" id="sstatus"></span></div>
+  </div>
+</div>
+
+<div class="dp-card" id="radio">
+  <div class="dp-head"><span class="dp-ico"><svg class="i"><use href="#i-antenna"/></svg></span><div><h3>Before you connect</h3><p>The radio as Winlink will use it: anything in red keeps it from transmitting, or from being heard well</p></div></div>
+  <div id="radio-rows">
+  <div class="dp-row"><div class="dp-lbl"><b>Frequency</b><span id="r-freq-n"></span></div><div class="dp-ctl" id="r-freq">-</div></div>
+  <div class="dp-row"><div class="dp-lbl"><b>Mode</b><span id="r-mode-n"></span></div><div class="dp-ctl" id="r-mode">-</div></div>
+  <div class="dp-row"><div class="dp-lbl"><b>Filter</b><span id="r-filter-n"></span></div><div class="dp-ctl" id="r-filter">-</div></div>
+  <div class="dp-row"><div class="dp-lbl"><b>Power</b><span id="r-pwr-n"></span></div><div class="dp-ctl" id="r-pwr">-</div></div>
+  <div class="dp-row"><div class="dp-lbl"><b>Apps</b><span id="r-app-n"></span></div><div class="dp-ctl" id="r-app">-</div></div>
+  <div class="dp-row"><div class="dp-lbl"><b>SWR hold</b><span id="r-swr-n"></span></div><div class="dp-ctl" id="r-swr">-</div></div>
+  <div class="dp-row"><div class="dp-lbl"><b>Last no TX</b><span id="r-refused-n"></span></div><div class="dp-ctl" id="r-refused">-</div></div>
+  </div>
+  <div class="dp-body" id="radio-none" style="color:var(--dim)">-</div>
+</div>
+
+<div class="dp-card" id="conn">
+  <div class="dp-head"><span class="dp-ico"><svg class="i"><use href="#i-pulse"/></svg></span><div><h3>Connections</h3><p>What Pat and the modem are doing, and how the last connection went</p></div></div>
+  <div class="dp-row"><div class="dp-lbl"><b>Service</b><span>Pat and the modem running</span></div><div class="dp-ctl" id="c-service">-</div></div>
+  <div class="dp-row"><div class="dp-lbl"><b>Modem</b><span id="c-modem-n">ARDOP on the radio's audio</span></div><div class="dp-ctl" id="c-modem">-</div></div>
+  <div class="dp-row"><div class="dp-lbl"><b>Session</b><span id="c-browsers">Pat calling a gateway, or connected to one</span></div><div class="dp-ctl" id="c-session">-</div></div>
+  <div class="dp-row">
+    <div class="dp-lbl"><b>Logs</b><span>Pat's, the modem's and the radio's, as one text file for a bug report, the passwords masked. Gateways and the subjects of your mail are in it</span></div>
+    <div class="dp-ctl"><a class="btn" id="logs" href="/api/winlink/logs" download>Download</a></div>
+  </div>
+  <div class="dp-body" style="border-top:1px solid #1a283c">
+    <b id="c-last-head">Last connection</b>
+    <div id="c-last-text" style="color:var(--dim)">None since Pat started</div>
+    <div id="c-last-next" style="display:none"></div>
+  </div>
+</div>
+
+<form class="dp-card" id="conf">
+  <div class="dp-head"><span class="dp-ico"><svg class="i"><use href="#i-key"/></svg></span><div><h3>Station<span class="eff">Takes effect: Pat restarts with it</span></h3><p>Your Winlink account, the modem and what it may use. Pat's mailbox has its own Settings page for the rest</p></div></div>
+  <div class="dp-row">
+    <div class="dp-lbl"><label for="mycall"><b>Callsign</b></label><span>Your Winlink account. Empty: the radio's callsign<span id="radiocall"></span></span></div>
+    <div class="dp-ctl"><input id="mycall" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="15"></div>
+  </div>
+  <div class="dp-row">
+    <div class="dp-lbl"><label for="locator"><b>Locator</b></label><span>Enter six characters for gateway distances. Leave empty to use the radio's QTH<span id="radioloc"></span>.</span></div>
+    <div class="dp-ctl"><input id="locator" type="text" autocomplete="off" spellcheck="false" maxlength="6"></div>
+  </div>
+  <div class="dp-row">
+    <div class="dp-lbl"><label for="password"><b>Winlink password</b></label><span>Password: <b id="pw-state"></b>. A new one replaces it, also one set in Pat's own Settings; empty keeps it. Clear takes it away, also the one in Pat's own Settings. It stays on the radio and is never shown again</span></div>
+    <div class="dp-ctl"><input id="password" type="password" autocomplete="new-password" maxlength="64" placeholder="New password (empty = keep)"> <button type="button" id="pw-clear">Clear</button></div>
+  </div>
+  <div class="dp-row">
+    <div class="dp-lbl"><label for="modem"><b>Modem</b></label><span>ARDOP: the gateways in Pat's list. Mercury: faster on a good path, but only with a station that runs a Mercury of the version chosen below (station to station, or one of the few gateways that run it), dialled by hand in Pat as VARA HF. XARA: speaks VARA HF, so the VARA HF gateways in Pat's list answer it (Connect, VARA HF), at VARA's free speed unless you tick your VARA HF licence below. Mercury and XARA cost the radio more processor and heat. One runs at a time: a connection in Pat through the other transport switches to it (VARA HF: the last of Mercury and XARA chosen, XARA at first), and this row follows</span></div>
+    <div class="dp-ctl"><select id="modem"><option value="ardop">ARDOP</option><option value="mercury">Mercury (experimental)</option><option value="xara">XARA (experimental, VARA-compatible)</option></select></div>
+  </div>
+  <div class="dp-row" id="row-bandwidth">
+    <div class="dp-lbl"><label for="bandwidth"><b>ARDOP bandwidth</b></label><span>The widest ARDOP may use, also with a gateway the list shows wider (Pat says so in its log). 500 Hz suits the radio's few watts and a crowded band; 200 Hz is the most robust, but a gateway fixed at 500 Hz or wider refuses it; 1000 and 2000 Hz are faster on a good path, with a gateway that runs them</span></div>
+    <div class="dp-ctl"><select id="bandwidth"><option value="200">200 Hz</option><option value="500">500 Hz</option><option value="1000">1000 Hz</option><option value="2000">2000 Hz</option></select></div>
+  </div>
+  <div class="dp-row" id="row-mercury-bandwidth">
+    <div class="dp-lbl"><label for="mercury_bandwidth"><b>Mercury bandwidth</b></label><span>What Pat asks Mercury for, unless a connection names another. 2300 Hz uses Mercury's modes up to 2250 Hz wide; 500 Hz keeps it within about 560 Hz, its most robust mode then a 500 Hz MFSK at half the speed (27 s a frame); 2750 Hz has two modes 2750 Hz wide at the top, for a good path. The narrower of the two stations' is used</span></div>
+    <div class="dp-ctl"><select id="mercury_bandwidth"><option value="500">500 Hz</option><option value="2300">2300 Hz</option><option value="2750">2750 Hz</option></select></div>
+  </div>
+  <div class="dp-row" id="row-mercury-version">
+    <div class="dp-lbl"><label for="mercury_version"><b>Mercury version</b></label><span>A Mercury station connects only to one that speaks its protocol. Legacy, Mercury 1.9.25, the radio's until now: stations on 1.9.25 (and by Mercury's own notes 1.9.26); 1.9.24 and older do not connect to it. Current, Mercury 1.9.27: stations on 1.9.27. The two refuse each other's calls: ask the other station which one it runs. Change it on its own, nothing else with it, and Save: it restarts Pat and Mercury, only while no connection is under way, and is put back when the new one does not start. Running: <b id="mercury-running"></b></span></div>
+    <div class="dp-ctl"><select id="mercury_version"><option value="legacy">Legacy: Mercury 1.9.25</option><option value="current" id="mercury-current">Current: Mercury 1.9.27</option></select></div>
+  </div>
+  <div class="dp-row" id="row-xara-bandwidth">
+    <div class="dp-lbl"><label for="xara_bandwidth"><b>XARA bandwidth</b></label><span>What Pat asks XARA for, unless a connection names another: VARA HF's 500, 2300 or 2750 Hz. Call a gateway at the bandwidth Pat's VARA HF list gives it; 2300 Hz is the usual one, 500 Hz keeps to about 520 Hz on a crowded band</span></div>
+    <div class="dp-ctl"><select id="xara_bandwidth"><option value="500">500 Hz</option><option value="2300">2300 Hz</option><option value="2750">2750 Hz</option></select></div>
+  </div>
+  <div class="dp-row" id="row-vara-licence">
+    <div class="dp-lbl"><label for="vara_licence"><b>VARA HF licence</b></label><span>Tick only if you hold a VARA HF licence of your own; the radio does not check it. Off: VARA's free speed levels (1 to 4). On: XARA calls as a registered VARA station does, and the link may use every speed level</span></div>
+    <div class="dp-ctl"><label class="sw" title="VARA HF licence"><input id="vara_licence" type="checkbox" role="switch" aria-label="VARA HF licence"><i></i></label></div>
+  </div>
+  <div class="dp-row">
+    <div class="dp-lbl"><label for="after_call"><b>After a call from the radio</b></label><span>APP → Mail's gateway list puts the radio on the gateway's frequency in USB-D (Set freq) before it calls. Go back: once the connection is over, or the list is left with no call, the radio returns to where it was. Stay: it is left on the gateway's frequency, in USB-D. The same choice as After call on the list's second button page; a connection from Pat's mailbox in the browser always goes back</span></div>
+    <div class="dp-ctl"><select id="after_call"><option value="back">Go back</option><option value="stay">Stay on the gateway's frequency</option></select></div>
+  </div>
+  <div class="dp-body" style="border-top:1px solid #1a283c">
+    <div class="actions" style="margin-top:0">
+      <button type="submit" class="primary">Save</button>
+      <span class="status" id="status"></span>
+    </div>
+  </div>
+</form>
+
+<div class="dp-card">
+  <div class="dp-head"><span class="dp-ico"><svg class="i"><use href="#i-lock"/></svg></span><div><h3>Good to know</h3><p>Before you turn it on</p></div></div>
+  <div class="dp-body">
+    <ul style="margin:0;padding-left:18px;color:var(--dim);line-height:1.5">
+      <li>The mailbox has no login of its own: anyone on the radio's network, and on your tailnet with Tailscale on, can read and send your mail and make the radio transmit. Turn Winlink off on a network you do not trust.</li>
+      <li>The mailbox answers only to the radio's address or its own name, and refuses pages from other sites: a web page you happen to visit cannot use it through your browser.</li>
+      <li>In the mailbox: Connect, ARDOP, then the gateway list (with your locator, the nearest first) gives each gateway's call and frequency. The radio tunes there in USB-D when Pat connects, and back afterwards.</li>
+      <li>Keep the mailbox open while Pat connects: it asks there whether to go ahead on a busy frequency, and for the password when none is set, and gives up when nobody answers.</li>
+      <li>Close the radio's digital apps (FT8, PSK, RTTY...) first: while one is open Winlink does not transmit or tune.</li>
+      <li>Start at 500 Hz, or 200 Hz on a weak path: at the radio's few watts a 200 Hz call connected where the gateway list's 2000 Hz did not. The bandwidth above is the widest, also for a gateway the list shows wider.</li>
+      <li>The password is kept on the radio's system partition: not in the Backup, not on the Files page. A new card image asks for it again. The mail itself is on the SD card (<code>/mnt/winlink</code>) and stays.</li>
+      <li>Sessions with gateways work: reported on an X6100 on 80 m and from the UK to Germany on 40 m, and an X6200 got as far as the login.</li>
+      <li>Mercury is experimental: tested between two stations on a PC, not yet on the air; on an X6100 it takes about one of the radio's four processor cores (not measured on an X6200 yet). In the mailbox: Connect, VARA HF, then the other station's call and frequency by hand: the VARA HF gateway list shows VARA gateways, which do not answer Mercury. ARDOP's gateways do not answer it either.</li>
+      <li>XARA is experimental: a VARA-compatible modem by other authors (x0rro's, carried on by NR5P; MIT licence), not VARA itself. x0rro's version, the firmware's up to v0.3.9, delivered mail from an X6100 to and from VARA HF gateways; NR5P's, which this firmware has, is tested on a PC only so far. Its processor load on the radios is measured only while it listens. In the mailbox: Connect, VARA HF, then a gateway from Pat's VARA HF list. It needs your callsign (up to 7 letters and digits, an SSID from -1 to -19). The VARA HF licence box is your own statement; the radio does not check it.</li>
+    </ul>
+  </div>
+</div>
+
+<script src="/static/js/edit_flow.js?v=3"></script>
+<script>
+var showStatus = function(id, text, error=false) {
+  const el = $(id);
+  el.toggleClass("error", error);
+  el.html('<span class="dot"></span>').append(document.createTextNode(text));
+}
+var busy = false;
+const PW_STATE = {page: "Set", pat: "Set in Pat's own Settings", none: "Not set"};
+const SERVICE = {running: "Running", starting: "Starting", stopped: "Stopped"};
+const MODEM = {ready: "Ready", waiting: "Waiting for the radio's audio",
+               behind: "Ready, but it fell behind the receiver lately: see Pat's log"};
+const MODEM_NAME = {ardop: "ARDOP", mercury: "Mercury", xara: "XARA"};
+const SPEED = {free: "VARA's free speed levels", full: "full speed (VARA HF licence ticked)"};
+const SESSION = {idle: "Idle", dialing: "Calling a gateway", connected: "Connected", unknown: "-"};
+const LAST = {dialing: "Calling", connected: "Connected", delivered: "Delivered", done: "Done", failed: "Failed"};
+
+// 14105000 as "14.105.000", the radio's way
+var mhz = function(hz) {
+  hz = Math.round(hz);
+  return Math.floor(hz / 1e6) + "." + String(Math.floor(hz / 1000) % 1000).padStart(3, "0") + "." + String(hz % 1000).padStart(3, "0");
+}
+var ago = function(s) { return s < 90 ? s + " s ago" : Math.round(s / 60) + " min ago"; }
+var radioRow = function(id, value, note, bad) {
+  $("#r-" + id).text(value).css("color", bad ? "var(--err)" : "");
+  $("#r-" + id + "-n").text(note).css("color", bad ? "var(--err)" : "");
+}
+
+// The audio the chosen modem fills, Hz around 1500: ARDOP its bandwidth; Mercury 1.9.25 2250 Hz at 2300 (DATAC17 and
+// QAM16C2 on 36 carriers of 62.5 Hz; 1.9.21's were 2100 Hz) and 2750 Hz at 2750 (DATAC17W, QAM16C2W, 44 carriers); at
+// 500 600 Hz, the 9 carriers' 562 the widest (DATAC3, DATAN1, QAM16N1, QAM16N2; its MFSK floor is the 500 Hz one).
+// XARA: VARA HF's OFDM carriers, its widest (xara-phy hf/level.rs, bins of 46.875 Hz): 1242-1758 Hz at 500,
+// 352-2648 at 2300, 117-2883 at 2750
+var modemSpan = function(st) {
+  if (st.modem_choice === "xara")
+    return {name: "XARA", bw: st.xara_bandwidth, span: {500: 520, 2750: 2760}[st.xara_bandwidth] || 2300};
+  if (st.modem_choice !== "mercury") return {name: "ARDOP", bw: st.bandwidth, span: st.bandwidth};
+  return {name: "Mercury", bw: st.mercury_bandwidth, span: {500: 600, 2750: 2750}[st.mercury_bandwidth] || 2250};
+}
+
+// The radio's state as the GUI writes it while the modem is on its audio (/run/winlink/radio, src/winlink.c)
+var renderRadio = function(st) {
+  const r = st.radio || {};
+  const have = r.modem !== undefined;
+  const m = modemSpan(st);
+  $("#radio-rows").toggle(have);
+  $("#radio-none").toggle(!have).text(st.state === "off" ? "Shown while Winlink is on." :
+    "Shown once " + m.name + " is on the radio's audio (the GUI running, " + m.name + " started).");
+  if (!have) return;
+  radioRow("freq", mhz(r.rx), r.simplex ? "No TX: " + r.simplex :
+    r.tx === r.rx ? "Transmits on the same frequency, as Winlink must" : "TX " + mhz(r.tx), !!r.simplex);
+  radioRow("mode", r.mode, r.mode === "USB-D" ? "" : r.mode === "USB" ? m.name + " works in USB too" :
+    "USB-D comes with Pat's QSY to a gateway, or at the modem's first key", false);
+  const lo = 1500 - m.span / 2, hi = 1500 + m.span / 2;
+  const rxOk = r.filter_low <= lo && r.filter_high >= hi;
+  const tx = r.tx_filter_high > 0, txOk = !tx || (r.tx_filter_low <= lo && r.tx_filter_high >= hi);
+  radioRow("filter", r.filter_low + "-" + r.filter_high + " Hz",
+    (rxOk && txOk ? "Covers" : "Does not cover") + " " + m.name + "'s " + lo + "-" + hi + " Hz at " + m.bw + " Hz" +
+    (tx ? "; TX filter " + r.tx_filter_low + "-" + r.tx_filter_high + " Hz" : "") +
+    (rxOk && txOk ? "" : ": widen the " + (rxOk ? "TX" : "RX") + " filter"), !(rxOk && txOk));
+  // cap: the most Winlink sends at (7 W); cap_battery: that is less, the radio on its battery holds PWR to 5 W;
+  // cap_transverter: a transverter's TX power limit holds it (0.5 W: not "1 W")
+  const capWhy = r.cap_transverter ? ", the transverter's TX power limit" :
+    r.cap_battery ? ", as the radio runs on its battery" : "";
+  const capW = r.cap.toFixed(Number.isInteger(r.cap) ? 0 : 1);
+  radioRow("pwr", Math.min(r.pwr, r.cap).toFixed(1) + " W", r.pwr > r.cap ?
+    "PWR is " + r.pwr.toFixed(1) + " W: Winlink sends at most " + capW + " W" + capWhy :
+    "The radio's PWR; Winlink at most " + capW + " W" + capWhy, false);
+  radioRow("app", r.app || "None", r.app ? "Close it: no Winlink TX or QSY while it holds the radio" :
+    r.locked ? "LOCK is on: Pat's QSY is not made" : "No app holds the radio", !!r.app || !!r.locked);
+  // swr_hold: the seconds left of the hold after an SWR trip, wherever it is; swr_hold_where: where ("on 30m"),
+  // swr_hold_here: the radio's frequency is in it (#147). A GUI without them held every band
+  const swrWhere = r.swr_hold_where ? " " + r.swr_hold_where : "";
+  const swrHere = r.swr_hold > 0 && r.swr_hold_here !== 0;
+  radioRow("swr", r.swr_hold ? Math.ceil(r.swr_hold / 60) + " min left" + swrWhere : "None", !r.swr_hold ?
+    "5 minutes without TX on a band after high SWR stops a Winlink transmission there" : swrHere ?
+    "High SWR stopped a Winlink transmission" + swrWhere + ": no TX " + (swrWhere ? "there " : "") +
+    "until the hold ends. Check the antenna and the tuner" :
+    "High SWR stopped a Winlink transmission" + swrWhere + ". The radio is outside that hold: it transmits here",
+    swrHere);
+  const recent = r.refused && r.refused_age !== null && r.refused_age < 600;
+  radioRow("refused", recent ? ago(r.refused_age) : "None", recent ? r.refused : "In the last 10 minutes", recent);
+}
+
+// The outcomes the supervisor keeps apart (x6100-winlink, Watch): service, modem, session, the last connection
+var renderConnections = function(st) {
+  const on = st.state !== "off";
+  $("#c-service").text(on && SERVICE[st.service] || "Off");
+  // XARA's speed as it says it runs, after Pat's MYCALL: the free levels unless the licence is ticked
+  const speed = on && st.modem_choice === "xara" && MODEM[st.modem] && SPEED[st.speed];
+  $("#c-modem").text((on && MODEM[st.modem] || "Off") + (speed ? ", " + speed : ""))
+    .css("color", on && st.modem === "behind" ? "var(--err)" : "");
+  $("#c-modem-n").text((MODEM_NAME[st.modem_choice] || "ARDOP") + " on the radio's audio");
+  // APP > Mail's Listen on (#357): Pat answers P2P calls, the radio transmits when one comes
+  const listening = on && st.session === "idle" && st.listening;
+  $("#c-session").text(listening ? "Listening for P2P calls" + (st.listen_hz ? " on " + mhz(st.listen_hz) : "") +
+    " (APP > Mail)" : on && SESSION[st.session] || "Off");
+  const n = parseInt(st.browsers, 10);
+  $("#c-browsers").text(isNaN(n) || !on ? "Pat calling a gateway, or connected to one" : n ?
+    "The mailbox is open in " + n + (n > 1 ? " browsers" : " browser") :
+    "No browser has the mailbox open: during a connection Pat asks there what it needs (a busy channel, the password)");
+  if (!st.last_result) {
+    $("#c-last-head").text("Last connection");
+    $("#c-last-text").text(on ? "None since Pat started" : "-");
+    $("#c-last-next").hide();
+    return;
+  }
+  const t = new Date(parseInt(st.last_time, 10) * 1000);
+  $("#c-last-head").text("Last connection: " + (LAST[st.last_result] || st.last_result) +
+    (isNaN(t) ? "" : ", " + t.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"})));
+  $("#c-last-text").text(st.last_text);
+  $("#c-last-next").text(st.last_next || "").toggle(!!st.last_next)
+    .css("color", st.last_result === "failed" ? "var(--err)" : "var(--accent)");
+}
+const form = EditFlow.form($("#conf"), $("#status"), $("#conf button[type=submit]"));
+
+// The Modem row follows the radio's choice: a connection through the other transport in Pat switches the modem
+// (#296). Not while a choice made here is not saved yet; other fields being edited stay as they are
+var shownModem = null;
+var shownVersion = "legacy";   /* Mercury's, as saved (#432): a Save that changes it may take 200 s */
+var followModem = function(st) {
+  const now = st.modem_choice || "ardop";
+  if (shownModem === null || now === shownModem || $("#modem").val() !== shownModem) return;
+  const clean = !EditFlow.dirty($("#conf"));
+  $("#modem").val(now);
+  showModem();
+  if (clean) form.reset(); else form.check();
+  shownModem = now;
+}
+
+// The status, the switch and the notes: every two seconds, without touching what is being typed below
+var renderState = function(st) {
+  followModem(st);
+  if (!busy) $("#enabled").prop("checked", !!st.enabled);
+  $("#enabled").prop("disabled", busy);
+  $("#text").text(st.text || st.state);
+  $("#port").text(st.port);
+  const up = st.pat === "running";
+  if (up) $("#open").attr("href", "http://" + location.hostname + ":" + st.port + "/");
+  $("#open").toggle(up);
+  $("#nomailbox").toggle(!up).text(st.enabled ? "Once Pat runs" : "When Winlink is on");
+  const notes = [];
+  if (!st.installed) notes.push("Pat and ARDOP are not on this radio yet: they come with the update that brings Winlink.");
+  else if (st.modem_choice === "xara" && !st.xara_installed) notes.push("XARA is not on this radio yet: it comes with the update that brings it. Choose ARDOP or Mercury meanwhile.");
+  if (!st.host_ok) notes.push(st.name_refused ? st.name_refused + "." : "This page was opened by a name the radio does not know as its own. Open it by the radio's address or its .local name to change Winlink; the mailbox only opens by those names too.");
+  if (st.mercury_version === "current" && st.mercury_current === false) notes.push("Mercury 1.9.27 is not on this radio: Mercury 1.9.25 runs until an update brings it.");
+  if (st.enabled && !st.mycall && !st.radio_mycall) notes.push("No callsign: set yours below, or the radio's in Settings > General.");
+  if (st.enabled && st.password === "none") notes.push("No Winlink password on the radio: when the gateway asks for it, Pat asks in the mailbox and gives up after a minute (\"context deadline exceeded\"). Set it below before you connect, or keep the mailbox open to type it there. A new account's first connection needs none.");
+  const pw = st.password || (st.password_set ? "page" : "none");
+  $("#pw-state").text(PW_STATE[pw] || PW_STATE.none);
+  $("#pw-clear").prop("disabled", pw === "none");
+  $("#mercury-running").text(mercuryRunning(st.mercury_running));
+  $("#mercury-current").prop("disabled", st.mercury_current === false);
+  renderConnections(st);
+  renderRadio(st);
+  $("#logs").toggle(!!st.host_ok);   /* like the Files page: only by the radio's own names */
+  $("#notice").toggle(notes.length > 0);
+  $("#notice-text").text(notes.join(" "));
+}
+
+// Mercury's version that runs, as it said itself at its start (#432), or why none does
+var mercuryRunning = function(r) {
+  if (/^[0-9]+[.][0-9]+[.][0-9]+$/.test(r || "")) return "Mercury " + r;
+  return {starting: "starting", stopped: "stopped"}[r] || "not running";
+}
+
+var render = function(st) {
+  renderState(st);
+  $("#mycall").val(st.mycall).attr("placeholder", st.radio_mycall || "Your callsign");
+  $("#radiocall").text(st.radio_mycall ? " (" + st.radio_mycall + ")" : "");
+  $("#locator").val(st.locator).attr("placeholder", st.radio_locator || "JO20ab");
+  $("#radioloc").text(st.radio_locator ? " (" + st.radio_locator + ")" : "");
+  $("#password").val("");
+  $("#bandwidth").val(String(st.bandwidth));
+  $("#modem").val(st.modem_choice || "ardop");
+  shownModem = st.modem_choice || "ardop";
+  $("#mercury_bandwidth").val(String(st.mercury_bandwidth || 2300));
+  $("#mercury_version").val(st.mercury_version || "legacy");
+  shownVersion = st.mercury_version || "legacy";
+  $("#xara_bandwidth").val(String(st.xara_bandwidth || 2300));
+  $("#vara_licence").prop("checked", !!st.vara_licence);
+  $("#after_call").val(st.after_call || "back");
+  showModem();
+  form.reset();
+}
+
+// The chosen modem's rows only: its bandwidth, and with XARA the VARA HF licence
+var showModem = function() {
+  const modem = $("#modem").val();
+  $("#row-bandwidth").toggle(modem === "ardop");
+  $("#row-mercury-bandwidth, #row-mercury-version").toggle(modem === "mercury");
+  $("#row-xara-bandwidth, #row-vara-licence").toggle(modem === "xara");
+}
+$("#modem").on("change", showModem);
+
+var refresh = function() { $.get('/api/winlink', {}, renderState); }
+
+var post = function(body, done, ms) {
+  $.ajax({
+    url: "/api/winlink",
+    type: "POST",
+    data: JSON.stringify(body),
+    contentType: "application/json; charset=utf-8",
+    dataType: "json",
+    timeout: ms || 135000,   /* up to three runs of x6100-winlink, 40 s each (set_winlink); ms: Mercury's version */
+    success: done,
+    error: function(xhr, why) {
+      busy = false;
+      refresh();
+      showStatus(body.enabled === undefined ? "#status" : "#sstatus", x6100FailText(xhr, why, ms || 135000), true);
+    }
+  });
+}
+
+$("#enabled").on("change", function() {
+  const on = $(this).prop("checked");
+  busy = true;
+  $("#enabled").prop("disabled", true);
+  showStatus("#sstatus", on ? "Turning Winlink on..." : "Turning Winlink off: a connection in progress ends first...");
+  post({enabled: on}, function(r) { busy = false; renderState(r); showStatus("#sstatus", on ? "On" : "Off"); });
+});
+
+$("#conf").on("submit", function(e) {
+  e.preventDefault();
+  showStatus("#status", "Saving...");
+  const version = $("#mercury_version").val();
+  post({mycall: $("#mycall").val().trim(), locator: $("#locator").val().trim(),
+        bandwidth: parseInt($("#bandwidth").val(), 10), modem_choice: $("#modem").val(),
+        mercury_bandwidth: parseInt($("#mercury_bandwidth").val(), 10), mercury_version: version,
+        xara_bandwidth: parseInt($("#xara_bandwidth").val(), 10), vara_licence: $("#vara_licence").prop("checked"),
+        after_call: $("#after_call").val(), password: $("#password").val()},
+       function(r) { render(r); showStatus("#status", r.enabled ? "Saved: Pat restarts with it" : "Saved"); },
+       version !== shownVersion ? 210000 : undefined);   /* the helper's 200 s (WINLINK_MERCURY_WAIT) and a margin */
+});
+
+/* The password is only ever replaced by a typed one or taken away by Clear: an empty field changes nothing */
+$("#pw-clear").on("click", function() {
+  if (!confirm("Clear the Winlink password, also the one set in Pat's own Settings? Pat then asks for it in the mailbox when a gateway asks.")) return;
+  showStatus("#status", "Clearing...");
+  post({clear_password: true}, function(r) { renderState(r); showStatus("#status", r.enabled ? "Cleared: Pat restarts without it" : "Cleared"); });
+});
+
+$.get('/api/winlink', {}, render);
+setInterval(refresh, 2000);
+</script>
