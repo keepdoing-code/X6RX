@@ -1,7 +1,7 @@
 # OpenX6X00: manual
 
 How to use every part of the firmware, and the reference tables. The short
-overview is the [README](../../archive/upstream/README.md). Each release on GitHub has this
+overview is the upstream project README. Each release on GitHub has this
 manual as a PDF too, `OpenX6X00-manual-v<version>.pdf`, to read offline or
 print (A4); `tools/manual_pdf/build.sh` makes it. The manual on GitHub
 follows the code being worked on, so it can describe apps and settings the
@@ -151,7 +151,7 @@ the TX level first, because the ALC figures further down assume it is set.
 Use a dummy load and a power meter, on a band where you may transmit.
 
 Which settings you have depends on the base, the radio board's own firmware
-(see [The baseband](../../archive/upstream/README.md#the-baseband) in the README). OpenX6X00
+(see "The baseband" in the upstream README). OpenX6X00
 hides a setting the base can't do. The patched base is gdyuldin's
 x6100_base_patch, which you install apart from OpenX6X00; Settings > Info >
 Baseband shows which base the radio runs.
@@ -866,7 +866,7 @@ The X6200's window and checks (the X6100's base:
 [below](#the-x6100s-base-firmware)). The update above brings OpenX6X00; the
 base, the radio board's own firmware from Xiegu, is updated apart from it,
 and Xiegu's way takes its own system (two card swaps and its UPGRADE menu,
-see the README's [baseband](../../archive/upstream/README.md#the-baseband) section). Here it is
+see the upstream README's baseband section). Here it is
 done while OpenX6X00 runs, with Xiegu's own steps: the writer does on the
 radio what Xiegu's app 1.0.8 does from MENU > SYSTEM > UPGRADE. More, and how
 it was worked out and tested: [tools/base_update](../../tools/base_update/README.md).
@@ -11105,7 +11105,7 @@ Meanwhile:
   the radio stayed on).
 
 Look at Settings > Info > Baseband and at the table of bases in the
-[README](../../archive/upstream/README.md#the-baseband). An X6200 base older than 1.0.7 sends
+upstream README. An X6200 base older than 1.0.7 sends
 its data in a form OpenX6X00 does not read: update it (README, Updating the
 baseband). On an X6200 with base 1.0.6 (issues #94 and #95) the waterfall
 stayed black, the needle at S1, with no battery reading and no tuner, until

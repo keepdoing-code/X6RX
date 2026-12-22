@@ -10,6 +10,3 @@
 - [WR12.md](WR12.md) — контроллер WR12.
 - [i18n_issues.md](i18n_issues.md) — заметки по локализации.
 - [UPSTREAM_README.md](UPSTREAM_README.md) — историческое описание.
-
-Старые аудиты и материалы интеграции upstream находятся в
-`archive/upstream/docs/` от корня проекта.

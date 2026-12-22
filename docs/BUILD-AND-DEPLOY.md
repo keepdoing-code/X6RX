@@ -164,17 +164,28 @@ sudo dd if="$IMG" of=/dev/rdisk4 bs=4m status=progress
 sync
 ```
 
-Дальше — microSD в плату, питание. Плата поднимется с DHCP (у нас —
-`192.168.1.201`).
+Дальше — microSD в плату, питание. Первый запуск Armbian имеет нюансы:
+**у M2 Zero нет Ethernet**, а изображение — через **mini-HDMI** (или UART-консоль).
+Сеть поднимается по Wi-Fi. Полный разбор первого запуска (первый вход, смена
+пароля, сеть без Ethernet, UART, типовые сбои) — в
+[BPI-M2-ZERO-SETUP.md](BPI-M2-ZERO-SETUP.md).
 
 ---
 
 ## 5. Первый вход и перенос артефактов
 
 ```sh
-ssh root@192.168.1.201          # пароль Armbian по умолчанию: 123
+ssh root@192.168.1.201          # пароль Armbian по умолчанию: 123 (сменить!)
 # жив ли: uname -a ; cat /etc/armbian-release ; lsusb | grep -i 0bda
 ```
+
+- **Сеть без Ethernet.** M2 Zero — только Wi-Fi (2,4 ГГц). Headless — заранее
+  `armbian_first_run.txt` на boot-разделе карты; уже в системе — экранный мастер
+  или `nmcli device wifi connect`. Подробно — [BPI-M2-ZERO-SETUP.md](BPI-M2-ZERO-SETUP.md) §5.
+- **Пароль root** по умолчанию `123` — обязательная смена при первом входе
+  (`armbian-firstlogin`), затем `passwd`. SSH-ключи — `ssh-copy-id`.
+- **Нет изображения/клавиатуры?** UART-консоль: 3,3 В, **115200 8N1**, обычно
+  `/dev/ttyS0` — [BPI-M2-ZERO-SETUP.md](BPI-M2-ZERO-SETUP.md) §3.
 
 Закинуть артефакты и скрипт подготовки в `/root/x6100`:
 
@@ -312,14 +323,13 @@ PY"
 **Сеть/порты:** `192.168.1.201`, root/123, hostname `earth.local`; сервисы —
 rigctld 4532, TCI 50001, remote 50002.
 
-**Трек B (Buildroot → `firmware.img`)** — не начат, план в
-[архиве плана сборки](../archive/project-docs/build-tracka-trackb.md).
+**Трек B (Buildroot → `firmware.img`)** — не начат.
 
 ---
 
 ## 10. Типичные проблемы
 
-Исторический разбор — [настройка платы, §7](../archive/project-docs/setup-bpi-m2-zero-gui.md).
+Исторический разбор настройки платы — [BPI-M2-ZERO-SETUP.md](BPI-M2-ZERO-SETUP.md).
 Актуальные основные случаи:
 
 - **`usb_open error -1`, донгл не открывается после сбоя.** V4 «залипает»;
@@ -340,7 +350,6 @@ rigctld 4532, TCI 50001, remote 50002.
 - **Экран светится, но кадр «завис» (тач/кнопки молчат).** `screen_off_always=1`
   при отсутствии `/sys/class/backlight` отключает инвалидацию LVGL. Сбрось в
   `/mnt/data/params.db`: `screen_off_always=0`.
-  [Разбор](../archive/project-docs/SCREEN-FREEZE-ROOT-CAUSE.md).
 
 ---
 

@@ -73,7 +73,6 @@ covered in [Build and deploy](docs/BUILD-AND-DEPLOY.md).
 | [Plan](docs/FIX-PLAN.md) | Tasks and the record of fixes |
 | [Provenance and licenses](docs/PROVENANCE.md) | Upstream revisions, authorship, component licenses |
 | [Agent notes](AGENTS.md) | How to work on the project |
-| [Archive](archive/README.md) | Older instructions, research and backups |
 
 ## Structure
 
@@ -83,7 +82,6 @@ covered in [Build and deploy](docs/BUILD-AND-DEPLOY.md).
 - `track-a/`, `prepare-m2-zero.sh` — build and board preparation.
 - `host/`, `tools/`, `webserver/` — development and helper tooling.
 - `docs/` — working documentation; `docs/upstream/` — references from the source project.
-- `archive/` — material not part of the current SBC build.
 
 ## License
 

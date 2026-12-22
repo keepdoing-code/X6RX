@@ -52,14 +52,7 @@ X6RX не объявляет весь состав проекта под нов�
 | `repos/OpenX6X00/src/`, CMake и ресурсы | `src/`, CMake и ресурсы в корне |
 | Подмодуль `repos/OpenX6X00/lvgl/` | Обычные файлы `lvgl/` |
 | Справочники `repos/OpenX6X00/docs/` | `docs/upstream/` |
-| Старые аудиты и материалы интеграции из `docs/` | `archive/upstream/docs/` |
-| Скомпилированный Python-кэш из `tools/screenshots/` | `archive/upstream/generated/` (локально, игнорируется Git) |
-| README/TODO, `.github`, `.gitmodules`, `.gitignore`, `boot/`, `buildroot/` из upstream | `archive/upstream/` |
 | `BUILD-AND-DEPLOY.md`, `ARCHITECTURE.md`, `FIX-PLAN.md` | `docs/` |
-| Длинный `state.md` и дубли инструкций | `archive/project-docs/`; краткий актуальный `state.md` в корне |
-| Исследования, фотографии и схема | `archive/project-docs/` |
-| `recovered/` | `archive/recovered/` |
-| Прочие `repos/*` gitlink | Ревизии в `archive/repository-links.tsv` |
 
 Имена `x6100_gui`, `/usr/share/x6100`, сервисов и настроек сохранены ради
 совместимости с установленной платой. Код связанных модулей приложения,
