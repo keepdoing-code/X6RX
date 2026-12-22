@@ -390,6 +390,69 @@ static void decim_reset(void) {
     phase = 0;
 }
 
+/* The decimator's amplitude response, for the display (the waterfall and the spectrum trace).
+ * The FIR is flat to about +-101 kHz and falls through its transition band (decim_init), so the
+ * picture's outer ~20% reads low: its edges look less sensitive than its middle. The display
+ * shows a bin's power, |FFT|^2, and the decimated stream is the input through this FIR, so a bin
+ * reads |H(f)|^2 of what the antenna carried: -20*log10|H(f)|^2 = -40*log10|H(f)| dB is what a
+ * power-in-dB display would need. Measured on the board, though, the floor's falloff is only
+ * HALF that: -20*log10|H(f)| (about -3 dB at +-112 kHz, -15 dB at +-120 kHz, the scale being
+ * nonlinear in colour but the edge of the picture reads at the amplitude, not the power, of the
+ * roll-off), so hw_antialias_gain_db() returns the smaller figure - what a flat noise floor
+ * needs to read flat to the edges again. The correction is capped at AA_MAX_DB: beyond it the
+ * bin is the folded noise of the stopband anyway, and a big boost there would lift an out-of-band
+ * carrier's leakage (the Wi-Fi and FM at the band edges) into the picture.
+ * Display only: the demodulator works at the centre, where the filter is flat (rx_demod.cpp) */
+#define AA_STEPS    256
+#define AA_MAX_DB   40.0f               /* |H| = 0.01: past the transition, in the stopband */
+static float aa_db[AA_STEPS + 1];
+static bool  aa_ready;
+
+static void aa_init(void) {
+    decim_init();               /* the taps, if the dongle has not been opened yet */
+
+    if (aa_ready) {
+        return;
+    }
+    aa_ready = true;
+
+    for (int k = 0; k <= AA_STEPS; k++) {
+        const double f  = (double)k / AA_STEPS * (SAMPLE_RATE / 2.0);   /* Hz from the centre */
+        double       re = 0.0, im = 0.0;
+
+        for (int i = 0; i < FIR_N; i++) {
+            const double ph = -2.0 * M_PI * f * i / HW_RATE;
+
+            re += taps[i] * cos(ph);
+            im += taps[i] * sin(ph);
+        }
+        double h  = sqrt(re * re + im * im);
+        double db = -20.0 * log10(h);
+
+        if (db > AA_MAX_DB) {
+            db = AA_MAX_DB;
+        }
+        aa_db[k] = (float)db;
+    }
+}
+
+float hw_antialias_gain_db(int32_t hz) {
+    aa_init();
+
+    if (hz < 0) {
+        hz = -hz;
+    }
+    const double x = (double)hz / (SAMPLE_RATE / 2.0) * AA_STEPS;
+    int          i = (int)x;
+    float        t = (float)(x - i);
+
+    if (i >= AA_STEPS) {
+        i = AA_STEPS - 1;
+        t = 1.0f;
+    }
+    return aa_db[i] + (aa_db[i + 1] - aa_db[i]) * t;
+}
+
 #if defined(__ARM_NEON)
 /* The horizontal sum of a 4-wide float vector, for the decimator's dot products:
  * vpadd chains, no stores to memory, both halves of the result come out at once */

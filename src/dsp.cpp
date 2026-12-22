@@ -431,7 +431,11 @@ static void spectrum_frame(Panorama *sp, uint64_t now, bool tx, uint32_t freq, u
      * and a weak steady carrier stands out of it */
     for (size_t i = 0; i < SPECTRUM_NFFT; i++) {
         float v = dsp_pow_to_db(sp_psd[i]) + LEVEL_DB + zoom_db;
-
+#ifdef BOARD_RTLSDR
+        /* F18: the anti-alias FIR rolls the span's edges off (see flatten_waterfall); added to
+         * the fresh value here, not to sp_shown, or the smoothing would feed it back and grow it */
+        v += hw_antialias_gain_db((int32_t)(((int)i - SPECTRUM_NFFT / 2) * (float)(SPAN_HZ / zoom) / SPECTRUM_NFFT));
+#endif
         sp_shown[i] += (v - sp_shown[i]) * (v > sp_shown[i] ? 0.6f : 0.2f);
     }
     spectrum_data(sp_shown, SPECTRUM_NFFT, tx, freq, fft_dec);
@@ -531,9 +535,54 @@ static void auto_levels(uint64_t now) {
     waterfall_update_max(max);
 }
 
+#ifdef BOARD_RTLSDR
+/* F18: the anti-alias FIR rolls off at the span's edges (hw_rtlsdr.c: flat to about +-101 kHz,
+ * into the stopband by 127 kHz), so the display's outer ~20% reads low: its edges look less
+ * sensitive than its middle. The decimated stream is the input through that FIR, and a bin shows
+ * its power, so hw_antialias_gain_db() is the figure to add back and a flat noise floor reads
+ * flat to the edges again. On top of that a small left/right slope is left - a tuner a touch off
+ * the centre, not the filter (whose own shape is symmetric and already gone): the mirrored noise
+ * bins, a median across them to reject individual carriers, estimate it, and only the display
+ * colours change. Display only: the demodulator works at the centre, where the filter is flat */
+static void flatten_waterfall(uint32_t center, uint32_t span) {
+    constexpr int half = WATERFALL_NFFT / 2;
+    static uint32_t last_center, last_span;
+    static float slope;
+    float estimates[half / 2];
+    int n = 0;
+
+    for (int i = 0; i < WATERFALL_NFFT; ++i)
+        wf_db[i] += hw_antialias_gain_db((int32_t)((i - half) * (float)span / WATERFALL_NFFT));
+
+    for (int k = half / 4; k < 3 * half / 4; ++k) {
+        float delta = wf_db[half + k] - wf_db[half - k];
+        if (std::isfinite(delta))
+            estimates[n++] = delta * half / (2 * k);
+    }
+    if (n < half / 4) return;
+    std::nth_element(estimates, estimates + n / 2, estimates + n);
+    float target = std::clamp(estimates[n / 2], -4.f, 4.f);
+    if (span != last_span || llabs((int64_t)center - last_center) > RETUNE_FLUSH_HZ)
+        slope = target;
+    else
+        slope += 0.08f * (target - slope);
+    last_center = center;
+    last_span = span;
+    for (int i = 0; i < WATERFALL_NFFT; ++i)
+        wf_db[i] -= slope * (i - half) / half;
+}
+#endif
+
 /* A waterfall frame is in wf_db and wf_lin: the copy for the browser, the waterfall, the colours */
 static void frame_out(uint64_t now, bool tx, uint32_t base_freq) {
     uint32_t span = wf_span();
+
+#ifdef BOARD_RTLSDR
+    /* F18: correct the displayed bins before the snapshot and the picture both take them, so the
+     * browser, the waterfall and the colours all read the same flat floor (display only) */
+    if (!tx)
+        flatten_waterfall(base_freq, span);
+#endif
 
     if (!tx) {
         pthread_mutex_lock(&snap_mux);

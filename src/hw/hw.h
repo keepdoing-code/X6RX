@@ -191,6 +191,15 @@ radio_agc_t hw_agc_mode(void);
  * takes it off the S-meter, which then reads the band and not the front end */
 int32_t hw_rf_gain_db10(void);
 
+#ifdef BOARD_RTLSDR
+/* The RTL-SDR's anti-alias FIR response at |hz| from the centre, as the dB to add back to a
+ * power-in-dB bin so the waterfall's and the trace's noise floor reads flat across the whole
+ * span (dsp.cpp). Measured on the board the roll-off reads at -20*log10|H(f)|, half the
+ * power response, so that is what it returns; capped well inside the stopband.
+ * Display only: the demodulator works at the centre, where the filter is flat */
+float hw_antialias_gain_db(int32_t hz);
+#endif
+
 void hw_poweroff(void);
 /* The whole settings block to the base again; false: it did not get through */
 bool hw_resend_all(void);
