@@ -1300,6 +1300,11 @@ void vnet_put_mic(size_t nsamples, const int16_t *samples) {
     atomic_fetch_sub(&mic_in_put, 1);
 }
 
+bool vnet_rx_wanted(void) {
+    /* Allow the last call after disconnect to clear the squelch. */
+    return atomic_load(&rx_tap) || atomic_load(&sql_open);
+}
+
 /* Audio thread: the receiver's audio. Its level is the squelch (the base mutes it with the squelch closed), read only
  * while it is the receiver's (the path the radio's own, the radio receiving); while the link sends the receiver to
  * the network, it goes to the helper at 16 kHz */

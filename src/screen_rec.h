@@ -14,6 +14,7 @@
 
 void screen_rec_toggle();
 bool screen_rec_is_on();
+bool screen_rec_audio_wanted(void);
 void screen_rec_shutdown();
 /* Display flush_cb: keeps a copy of the screen while recording, then draws it with screen_rec_out */
 void screen_rec_flush(lv_disp_drv_t *drv, const lv_area_t *area, lv_color_t *color_p);

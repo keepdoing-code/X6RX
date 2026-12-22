@@ -40,6 +40,8 @@ static pa_mainloop_api      *mlapi;
 static pa_context           *ctx;
 
 static pa_stream            *play_stm;
+static pa_stream            *rx_stm;
+static pa_stream *stream_open_rate(const char *, const char *, const pa_buffer_attr *, uint32_t);
 static char                 *play_device = BOARD_PA_SINK;
 
 /* Local playback on the Bluetooth headphones (audio_play_bt_begin), per
@@ -200,6 +202,14 @@ void audio_init() {
     /* The SBC has no mic and no base to capture from: its audio comes from the demodulator
      * (rx_demod.cpp) on its own playing thread. Connecting to a source here would feed the
      * decoders from the PulseAudio thread, racing the audio thread, and echo a monitor. */
+    spec.rate = AUDIO_RX_RATE;
+    attr.fragsize = pa_usec_to_bytes(AUDIO_RATE_MS * PA_USEC_PER_MSEC, &spec);
+    attr.tlength = attr.fragsize * 8;
+    pa_threaded_mainloop_lock(mloop);
+    rx_stm = stream_open_rate("X6RX RX", play_device, &attr, spec.rate);
+    pa_threaded_mainloop_unlock(mloop);
+    if (!rx_stm)
+        exit(AUDIO_EXIT_NO_SERVER);
 #endif
 }
 
@@ -235,9 +245,7 @@ static pa_stream *cur_stm(void) {
     return bt_stm ? bt_stm : play_stm;
 }
 
-int audio_play(int16_t *samples_buf, size_t samples) {
-    pa_stream *stm = cur_stm();
-
+static int play_samples(pa_stream *stm, int16_t *samples_buf, size_t samples) {
     while (true) {
         size_t size;
 
@@ -261,6 +269,14 @@ int audio_play(int16_t *samples_buf, size_t samples) {
     }
 
     return res;
+}
+
+int audio_play(int16_t *buf, size_t samples) {
+    return play_samples(cur_stm(), buf, samples);
+}
+
+int audio_rx_play(int16_t *buf, size_t samples) {
+    return play_samples(rx_stm, buf, samples);
 }
 
 /* Drops the queued audio, so a stop is immediate. */
@@ -362,9 +378,15 @@ static void stream_open_late(pa_mainloop_api *a, pa_time_event *e, const struct 
 
 /* A playback stream on sink, ready, or NULL. With the mainloop locked */
 static pa_stream *stream_open(const char *name, const char *sink, const pa_buffer_attr *attr) {
-    pa_sample_spec    spec = { .format = PA_SAMPLE_S16NE, .rate = AUDIO_PLAY_RATE, .channels = 1 };
+    return stream_open_rate(name, sink, attr, AUDIO_PLAY_RATE);
+}
+
+static pa_stream *stream_open_rate(const char *name, const char *sink, const pa_buffer_attr *attr, uint32_t rate) {
+    pa_sample_spec    spec = { .format = PA_SAMPLE_S16NE, .rate = rate, .channels = 1 };
     pa_stream_state_t st = PA_STREAM_FAILED;
     pa_stream         *s = pa_stream_new(ctx, name, &spec, NULL);
+    if (!s)
+        return NULL;
 
     bool              late = false;
     pa_time_event     *limit;
@@ -605,6 +627,10 @@ static void stm_flush(pa_stream *s) {
         pa_operation_unref(op);
     }
     pa_threaded_mainloop_unlock(mloop);
+}
+
+void audio_rx_flush(void) {
+    stm_flush(rx_stm);
 }
 
 /* With owner_lock held: what the listeners (the station, DMR) have queued dropped */

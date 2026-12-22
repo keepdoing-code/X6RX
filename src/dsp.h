@@ -48,6 +48,7 @@ void dsp_set_waterfall_enabled(bool enabled);
 void dsp_set_spectrum_enabled(bool enabled);
 
 void dsp_put_audio_samples(size_t nsamples, int16_t *samples);
+bool dsp_rx_audio_wanted(void);
 
 /* The latest receive spectrum (WATERFALL_NFFT points in dB, centre and width in Hz; bin i is at
  * centre - width/2 + i * width / n). seq counts the spectra, so a caller sees a new one. Any thread;

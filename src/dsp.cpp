@@ -923,6 +923,20 @@ void dsp_set_spectrum_enabled(bool enabled) {
 
 /* * Audio for the decoders * */
 
+static auto decoder_sink() -> void (*)(unsigned int, float *) {
+    if (rtty_get_state() == RTTY_RX)
+        return rtty_put_audio_samples;
+    if (cur_mode == radio_mode_cw || cur_mode == radio_mode_cwr)
+        return cw_audio_wanted() ? cw_put_audio_samples : NULL;
+    return dialog_need_audio() ? dialog_audio_samples : NULL;
+}
+
+bool dsp_rx_audio_wanted(void) {
+    return ready && (screen_rec_audio_wanted() || dialog_msg_voice_get_state() == MSG_VOICE_RECORD ||
+                     dialog_freedv_is_recording() || vnet_mic() || vnet_rx_wanted() ||
+                     recorder_is_on() || decoder_sink());
+}
+
 void dsp_put_audio_samples(size_t nsamples, int16_t *samples) {
     if (!ready)
         return;
@@ -948,16 +962,7 @@ void dsp_put_audio_samples(size_t nsamples, int16_t *samples) {
     if (recorder_is_on())
         recorder_put_audio_samples(nsamples, samples);
 
-    void (*sink)(unsigned int, float *) = NULL;
-
-    /* In CW with the decoder, the tuning bars and the trainer all off nothing takes it: the 44.1 kHz are not
-     * decimated for nobody */
-    if (rtty_get_state() == RTTY_RX)
-        sink = rtty_put_audio_samples;
-    else if (cur_mode == radio_mode_cw || cur_mode == radio_mode_cwr)
-        sink = cw_audio_wanted() ? cw_put_audio_samples : NULL;
-    else if (dialog_need_audio())
-        sink = dialog_audio_samples;
+    auto sink = decoder_sink();
 
     if (!sink)
         return;

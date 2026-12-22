@@ -113,6 +113,7 @@ void vnet_send_audio(const int16_t *pcm, int n);    /* the user's message from a
 bool vnet_mic(void);
 void vnet_put_mic(size_t nsamples, const int16_t *samples);
 void vnet_put_rx(size_t nsamples, const int16_t *samples);
+bool vnet_rx_wanted(void);
 
 #ifdef __cplusplus
 }

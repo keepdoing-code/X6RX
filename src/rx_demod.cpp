@@ -9,7 +9,7 @@
  *
  *  The chain, on the 512 IQ samples of dsp_samples() at 256 kHz:
  *
- *      IQ 256 kHz --decim /8--> 32 kHz --> per mode --> AGC --resample--> 44.1 kHz
+ *      IQ 256 kHz --decim /8--> 32 kHz --> per mode --> AGC --> PulseAudio
  *
  *  SSB/CW: NCO at the centre of the filter band (0 for CW), complex LPF over the band,
  *  the real part is the audio; AM: the LPF over the band, the envelope, a DC blocker
@@ -21,7 +21,7 @@
  *  holds the audio near -6 dBFS; the radio's AGC button sets the ramp's pace (fast, slow,
  *  auto) and Off freezes it — the front end then pins a manual gain. The audio goes
  *  through a ring buffer to a playing
- *  thread: audio_play() for the headphones, dsp_put_audio_samples() for the decoders,
+ *  thread: audio_rx_play() for the headphones, dsp_put_audio_samples() for the decoders,
  *  the recorder and the screen recorder.
  */
 
@@ -64,7 +64,8 @@ extern "C" {
 #define WFM_D1      4                   /* WFM audio: 256 -> 64 kHz */
 #define WFM_D2      2                   /* WFM audio: 64 -> 32 kHz */
 #define WFM_MID     (IQ_BLK / WFM_D1)   /* 128: between the two WFM audio decimators */
-#define OUT_RATE    AUDIO_PLAY_RATE     /* 44.1 kHz, what audio_play() takes */
+#define OUT_RATE    AF_RATE
+static_assert(AF_RATE == AUDIO_RX_RATE);
 #define FM_DEV_NFM  2500.0f             /* the deviation of NFM, Hz */
 #define FM_DEV_WFM  75000.0f            /* the deviation of the FM broadcast, Hz */
 #define FM_DE_T     50e-6f              /* the deemphasis time constant, s */
@@ -93,7 +94,7 @@ enum demod_kind {
 /* The chain and its state. The demod runs under dsp_samples()'s mutex, on the radio's
  * thread; the ring's mutex belongs to the two: the demod writes, the play thread reads. */
 static firdecim_crcf  decim;            /* IQ /8, kept across rebuilds */
-static msresamp_rrrf  resamp;           /* 32 kHz to 44.1 kHz, kept across rebuilds */
+static std::atomic<bool> reset_capture{true};
 static nco_crcf       nco;              /* SSB: the centre of the band */
 static firfilt_cccf   cplx_lpf;         /* SSB/CW/AM/FM: the complex LPF at DC */
 static firfilt_rrrf   af_lpf;           /* FM: the audio LPF */
@@ -114,7 +115,7 @@ static std::complex<float> fm_prev;     /* the discriminator's previous sample *
 static float          fm_de_a;          /* the deemphasis pole: 1 - exp(-1/(rate*tau)) */
 static std::complex<float> wfm_prev;    /* WFM: the discriminator's previous sample */
 static float          wfm_de;           /* WFM: the deemphasis accumulator */
-static int            fade_left;        /* the rebuild's soft start, in 44.1 kHz samples */
+static int            fade_left;        /* the rebuild's soft start, in AF samples */
 
 /* ---- NB, DNF, NR --------------------------------------------------------------------- */
 
@@ -142,7 +143,7 @@ static int32_t dnf_center_seen = -1, dnf_width_seen = -1;
 /* The NR: SpeexDSP's preprocess, the frames of 20 ms = 640 samples of the 32 kHz audio,
  * ten demod blocks each — the audio gains a 20 ms delay while it is on. The input
  * accumulates a frame, the frame goes through speex_preprocess_run, the output FIFO
- * feeds the resamp 64 at a time. Built without speexdsp (a PC), the registers only dim */
+ * feeds the ring 64 at a time. Built without speexdsp (a PC), the registers only dim */
 #ifdef HAVE_SPEEXDSP
 #include <speex/speex_preprocess.h>
 #define NR_FRAME (AF_RATE / 50)
@@ -209,7 +210,7 @@ static void nr_reset(void) {
 }
 
 /* 64 samples in; every tenth, a full frame goes through SpeexDSP and the output FIFO
- * refills. The return is what the resamp may take now (0..AF_BLK) */
+ * refills. The return is what the ring may take now (0..AF_BLK) */
 static int nr_step(const float *in, float *out) {
     for (int i = 0; i < AF_BLK; i++)
         nr_in[nr_in_n + i] = in[i];
@@ -255,7 +256,7 @@ static float band_fc(int32_t bw) {
     return fc;
 }
 
-/* (Re)build what depends on the mode and the filter band. The decim and the resamp stay:
+/* (Re)build what depends on the mode and the filter band. The decimator stays:
  * their state is the signal's, not the mode's, and on a rebuild of the same shape their
  * contents go with a reset below. */
 static void build(int mode, int32_t from, int32_t to) {
@@ -384,11 +385,10 @@ static void build(int mode, int32_t from, int32_t to) {
         std::lock_guard<std::mutex> lk(ring_mux);
         rd = wr = count = 0;
     }
-    audio_play_flush();
+    audio_rx_flush();
+    reset_capture = true;
     if (decim)
         firdecim_crcf_reset(decim);
-    if (resamp)
-        msresamp_rrrf_reset(resamp);
     nb_reset();
     dnf_z1 = dnf_z2 = 0.0f;
 #ifdef HAVE_SPEEXDSP
@@ -398,11 +398,9 @@ static void build(int mode, int32_t from, int32_t to) {
 }
 
 /* The demodulated block: the audio of the AF_BLK samples at 32 kHz, through the AGC, then
- * resampled to 44.1 kHz and into the ring for the play thread. */
+ * into the ring for the play thread. */
 static void demod_block(liquid_float_complex *iq) {
     static liquid_float_complex af[AF_BLK];
-    static float                out[512];
-    unsigned int                ny = 0;
 
     switch (kind) {
     case DEMOD_SSB: {
@@ -563,16 +561,14 @@ static void demod_block(liquid_float_complex *iq) {
     for (int i = 0; i < AF_BLK; i++)
         af_real[i] = af[i].real() * sql_gain;
 
-    /* The NR: the resamp is fed through the 20 ms FIFO of the preprocess; without it
-     * the block goes as it is */
+    float *feed = af_real;
+    unsigned int feed_n = AF_BLK;
 #ifdef HAVE_SPEEXDSP
     bool nr_now = hw_get_i(HW_NR) && nr_st;
     if (nr_now != nr_on) {
         nr_on = nr_now;
         nr_reset();
     }
-    float *feed   = af_real;
-    unsigned int feed_n = AF_BLK;
     if (nr_now) {
         int level = hw_get_i(HW_NR_LEVEL);
         if (level != nr_level_seen) {
@@ -584,16 +580,14 @@ static void demod_block(liquid_float_complex *iq) {
         feed_n = nr_step(af_real, nr_blk);
         feed   = nr_blk;
     }
-    if (feed_n)
-        msresamp_rrrf_execute(resamp, feed, feed_n, out, &ny);
-#else
-    msresamp_rrrf_execute(resamp, af_real, AF_BLK, out, &ny);
 #endif
+    if (!feed_n)
+        return;
 
     /* The ring: the newest 0.5 s, the oldest dropped when it overflows */
     std::lock_guard<std::mutex> lk(ring_mux);
-    for (unsigned int i = 0; i < ny; i++) {
-        float v = out[i] * 32767.0f;
+    for (unsigned int i = 0; i < feed_n; i++) {
+        float v = feed[i] * 32767.0f;
         if (fade_left > 0) {          /* the rebuild's soft start: from silence up to full over FADE_N */
             v *= (float)(FADE_N - fade_left) / (float)FADE_N;
             fade_left--;
@@ -611,9 +605,14 @@ static void demod_block(liquid_float_complex *iq) {
 }
 
 /* The play thread: a chunk of the ring at a time, its volume, the headphones, the
- * decoders. audio_play() blocks for the chunk's length: the pace of the whole. */
+ * decoders. Only active capture consumers need the legacy 44.1 kHz stream. */
 static void player_loop() {
     static int16_t chunk[CHUNK_N];
+    constexpr int capture_n = AUDIO_CAPTURE_RATE / 50;
+    static float in[CHUNK_N], out[capture_n];
+    static int16_t pcm[capture_n];
+    auto capture = rresamp_rrrf_create_default(capture_n, CHUNK_N);
+    rresamp_rrrf_set_scale(capture, 1.0f);
 
     std::unique_lock<std::mutex> lk(ring_mux);
     while (!stop.load()) {
@@ -639,18 +638,31 @@ static void player_loop() {
             chunk[i] = (int16_t)(v > 32767.0f ? 32767 : (v < -32768.0f ? -32768 : lrintf(v)));
         }
 
-        audio_play(chunk, CHUNK_N);
-        dsp_put_audio_samples(CHUNK_N, chunk);
+        audio_rx_play(chunk, CHUNK_N);
+        if (dsp_rx_audio_wanted()) {
+            if (reset_capture.exchange(false))
+                rresamp_rrrf_reset(capture);
+            for (size_t i = 0; i < CHUNK_N; ++i)
+                in[i] = chunk[i];
+            rresamp_rrrf_execute(capture, in, out);
+            for (int i = 0; i < capture_n; ++i)
+                pcm[i] = (int16_t)lrintf(fmaxf(-32768.f, fminf(32767.f, out[i])));
+            dsp_put_audio_samples(capture_n, pcm);
+        } else {
+            reset_capture = true;
+        }
 
         lk.lock();
     }
+    rresamp_rrrf_destroy(capture);
 }
 
 /* The transition TX to RX: what the headphones still hold goes, the chain starts clean */
 static void on_tx_end() {
     std::lock_guard<std::mutex> lk(ring_mux);
     rd = wr = count = 0;
-    audio_play_flush();
+    audio_rx_flush();
+    reset_capture = true;
     agc_gain = 1.0f;
     fm_prev  = std::complex<float>(0.0f, 0.0f);
     wfm_prev = std::complex<float>(0.0f, 0.0f);
@@ -662,8 +674,6 @@ static void on_tx_end() {
 #endif
     if (decim)
         firdecim_crcf_reset(decim);
-    if (resamp)
-        msresamp_rrrf_reset(resamp);
     if (cplx_lpf)
         firfilt_cccf_reset(cplx_lpf);
     if (af_lpf)
@@ -686,7 +696,6 @@ void rx_demod_init(void) {
      * is well inside, and the 512 inputs give 64 outputs at 32 kHz */
     decim  = firdecim_crcf_create_kaiser(IQ_DECIM, 8, 60.0f);
     firdecim_crcf_set_scale(decim, 1.0f / IQ_DECIM);   /* passband gain 1 */
-    resamp = msresamp_rrrf_create((float)OUT_RATE / AF_RATE, 60.0f);
 
 #ifdef HAVE_SPEEXDSP
     nr_st = speex_preprocess_state_init(NR_FRAME, AF_RATE);
@@ -708,7 +717,8 @@ void rx_demod_retune(void) {
         std::lock_guard<std::mutex> lk(ring_mux);
         rd = wr = count = 0;
     }
-    audio_play_flush();
+    audio_rx_flush();
+    reset_capture = true;
     /* The AGC's gain stays, as on a mode or band change in build(): the receiver and its noise
      * floor did not move, only the dial did, so the gain that held the old frequency holds this
      * one too and the fade covers the rest. Slamming it to 1.0 (the reset's old way) started
@@ -725,8 +735,6 @@ void rx_demod_retune(void) {
 #endif
     if (decim)
         firdecim_crcf_reset(decim);
-    if (resamp)
-        msresamp_rrrf_reset(resamp);
     if (cplx_lpf)
         firfilt_cccf_reset(cplx_lpf);
     if (af_lpf)
@@ -778,7 +786,8 @@ void rx_demod_feed(liquid_float_complex *iq, uint16_t n, int32_t filter_from, in
             std::lock_guard<std::mutex> lk(ring_mux);
             rd = wr = count = 0;
             ring_cv.notify_all();
-            audio_play_flush();
+            audio_rx_flush();
+            reset_capture = true;
         }
         was_tx = true;
         return;
@@ -835,7 +844,6 @@ void rx_demod_destroy(void) {
         player = NULL;
     }
     if (decim)  { firdecim_crcf_destroy(decim);  decim  = NULL; }
-    if (resamp) { msresamp_rrrf_destroy(resamp); resamp = NULL; }
     if (nco)      { nco_crcf_destroy(nco);      nco      = NULL; }
     if (cplx_lpf) { firfilt_cccf_destroy(cplx_lpf); cplx_lpf = NULL; }
     if (af_lpf)   { firfilt_rrrf_destroy(af_lpf);   af_lpf   = NULL; }

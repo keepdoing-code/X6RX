@@ -315,6 +315,10 @@ static void * writer_thread(void *arg) {
 
 /* Audio thread */
 
+bool screen_rec_audio_wanted(void) {
+    return get_state() == RUN;
+}
+
 void screen_rec_put_audio_samples(size_t nsamples, int16_t *samples) {
     if (get_state() != RUN) {
         return;

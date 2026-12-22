@@ -15,6 +15,7 @@
 
 #define AUDIO_PLAY_RATE     (44100)
 #define AUDIO_CAPTURE_RATE  (44100)
+#define AUDIO_RX_RATE       (32000)
 // #define AUDIO_PLAY_RATE     (22050)
 // #define AUDIO_CAPTURE_RATE  (22050)
 
@@ -31,6 +32,8 @@ typedef enum {
 void audio_init();
 void audio_mixer_setup(radio_base_ver_t base_ver);
 int audio_play(int16_t *buf, size_t samples);
+int audio_rx_play(int16_t *buf, size_t samples);
+void audio_rx_flush(void);
 void audio_play_wait();
 void audio_play_flush();
 
