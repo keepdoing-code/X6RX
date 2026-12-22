@@ -27,7 +27,11 @@ extern "C" {
 #endif
 
 #define AUDIO_DECIM 4
+#ifdef BOARD_RTLSDR
+#define WATERFALL_NFFT 2048  /* 125 Hz per bin at 256 kHz span */
+#else
 #define WATERFALL_NFFT (RADIO_SAMPLES * 2)
+#endif
 #define SPECTRUM_NFFT BOARD_DISP_W
 
 #ifdef __cplusplus
