@@ -99,6 +99,8 @@ static int32_t  center_hz;          /* what the stream is centred on: hw_pack_t.
 static int32_t  flushed_center;     /* the centre the ring was last emptied on */
 static atomic_int requested_hz;     /* latest active dial, retained until the hardware follows */
 static uint64_t retry_ns;
+static uint64_t tune_due_ns;
+static int32_t tune_candidate;
 static atomic_int     pending_gain;     /* a gain is asked for (a flag; frontend_apply reads the registers) */
 static atomic_ullong  gain_asked_ns;    /* when the last ask came */
 static uint64_t       gain_applied_ns;  /* when the tuner last took one */
@@ -281,6 +283,7 @@ static uint64_t next_pack_ns;
 
 /* Skip queued USB buffers after a band change, before publishing any more IQ. */
 static unsigned discard_blocks;    /* protected by ring_lock */
+static atomic_bool stop_reader;
 
 /* ---- The clock and the ring between the reader and the packets ------------------------------ */
 
@@ -427,6 +430,10 @@ static inline void unpack8(const unsigned char *p, float *di, float *dq) {
  * covers either reading of rtlsdr_read_async's buf_size (bytes or samples), so no sample is
  * ever dropped whichever way librtlsdr counts it */
 static void reader_cb(unsigned char *buf, uint32_t length, void *ctx) {
+    if (atomic_load(&stop_reader)) {
+        rtlsdr_cancel_async(dev);
+        return;
+    }
     static float _Complex out[BLOCK_IN / DECIM + 1];   /* the block, decimated */
     static unsigned char lbuf[READ_BLOCK * 4];   /* the block copied out of the dongle's own buffer */
     size_t n_in  = length / 2;         /* IQ samples the block carried */
@@ -645,6 +652,7 @@ static void *reader_thread(void *arg) {
 
 static void reader_start(void) {
     if (reader_up) return;
+    atomic_store(&stop_reader, false);
     if (pthread_create(&reader_tid, NULL, reader_thread, NULL) != 0) {
         fprintf(stderr, "hw_rtlsdr: cannot start the reader thread\n");
         return;
@@ -654,6 +662,8 @@ static void reader_start(void) {
 
 static void reader_stop(void) {
     if (!reader_up) return;
+    atomic_store(&stop_reader, true);
+    rtlsdr_cancel_async(dev);
     reader_up = false;
     pthread_join(reader_tid, NULL);  /* read_async is out of its loop before the close */
 }
@@ -736,7 +746,7 @@ bool hw_set_i(hw_param_t p, int32_t v) {
          * step of the dial flushed it) */
         int32_t f = vfo[v & 1].freq;
         atomic_store(&requested_hz, f);
-        frontend_apply();           /* the AGC off pins the gain; the others hand it to the loop */
+        atomic_store(&pending_gain, 1);
     }
     return true;
 }
@@ -780,7 +790,7 @@ void hw_vfo_set_agc(radio_vfo_t v, radio_agc_t agc) {
     bool cur = (v == (radio_vfo_t)(reg_i[HW_VFO_CUR] & 1));
     vfo[v].agc = agc;
     if (cur) {
-        frontend_apply();           /* off pins the gain now, the others hand it back to the loop */
+        atomic_store(&pending_gain, 1);
     }
 }
 
@@ -798,18 +808,13 @@ void hw_vfo_set_pre(radio_vfo_t v, bool on) {
     bool cur = (v == (radio_vfo_t)(reg_i[HW_VFO_CUR] & 1));
     vfo[v].pre = on;
     if (cur) {
-        frontend_apply();           /* the bias tee follows the PRE */
+        atomic_store(&pending_gain, 1);
     }
 }
 
 void hw_poweroff(void) {
     fprintf(stderr, "hw_rtlsdr: power off\n");
     if (dev) {
-        rtlsdr_cancel_async(dev);
-        if (reader_up)
-            rtlsdr_cancel_async(dev);
-        if (reader_up)
-            rtlsdr_cancel_async(dev);
         reader_stop();
         rtlsdr_close(dev);
         dev = NULL;
@@ -860,41 +865,45 @@ bool hw_flow_read(hw_pack_t *p) {
     /* The retune the dial asked for since the packet before: now, between packets, on this
      * thread — the dongle, the ring and the decimator change here, and the packets say so */
     int32_t want = atomic_load(&requested_hz);
+    if (want != tune_candidate) {
+        tune_candidate = want;
+        tune_due_ns = now + 80000000ULL;
+    }
     if (dev && (want != center_hz || retry_ns)) {
-        if (now < retry_ns) {
+        if (now < retry_ns || (now < tune_due_ns && llabs((int64_t)want - center_hz) > RETUNE_FLUSH_HZ)) {
             /* Do not spin the radio thread while the tuner is retrying. */
             usleep(5000);
             return false;
         }
-        /*
-         * librtlsdr has already submitted several asynchronous USB transfers.
-         * Merely emptying our ring does not prevent a transfer submitted before
-         * the tune from entering it afterwards. Stop the async engine first;
-         * this is also important when a fast Band sequence changes the request
-         * again while the PLL is settling.
-         */
-        reader_stop();
-        ring_flush();
-        rtlsdr_reset_buffer(dev);
+        /* Drain USB on a jump or after a failed transfer. Keep the handle
+         * open: no close/reopen race with a new request. */
+        bool jump = retry_ns || llabs((int64_t)want - flushed_center) > RETUNE_FLUSH_HZ;
+        if (jump) {
+            reader_stop();
+            want = atomic_load(&requested_hz);
+            if (retry_ns)
+                rtlsdr_set_center_freq(dev, (uint32_t)center_hz);
+        }
         int direct = rtlsdr_get_direct_sampling(dev);
         int rc = rtlsdr_set_center_freq(dev, (uint32_t)want);
         if (rc != 0) {
             fprintf(stderr, "hw_rtlsdr: tune to %d Hz failed: %d\n", want, rc);
-            retry_ns = now + 250000000ULL;
-            reader_start();
+            retry_ns = now_ns() + 50000000ULL;
             return false;
         }
         if (direct > 0 && rtlsdr_get_direct_sampling(dev) == 0) {
             rtlsdr_set_tuner_gain_mode(dev, 1);
             rtlsdr_set_tuner_gain(dev, atomic_load(&applied_gain_db10));
         }
-        rtlsdr_reset_buffer(dev);
-        reader_start();
         center_hz = want;
         /* A small step keeps the stream whole: the ring's old-centre IQ is mislabelled by
          * only the step, for a moment. A jump across the dial (another band, a click) empties
          * it, so no sample of the frequency left shows at the wrong one */
-        if (retry_ns || llabs((int64_t)want - flushed_center) > RETUNE_FLUSH_HZ) {
+        if (jump) {
+            if (rtlsdr_reset_buffer(dev) != 0) {
+                retry_ns = now_ns() + 50000000ULL;
+                return false;
+            }
             fprintf(stderr, "hw_rtlsdr: tuned %d -> %d Hz\n", flushed_center, want);
             ring_flush();
             flushed_center   = want;
@@ -904,6 +913,8 @@ bool hw_flow_read(hw_pack_t *p) {
              * floor instead left the band ~40 dB quiet for a moment, then the loop jumped back
              * in one step: the blast on every band change */
             agc_restart();
+            atomic_store(&last_rx_ns, now_ns());
+            reader_start();
         }
         retry_ns = 0;
     }
@@ -1052,12 +1063,15 @@ bool hw_flow_read(hw_pack_t *p) {
 }
 
 void hw_flow_restart(void) {
+    /* radio.c's 300 ms packet timeout can expire during a series of
+     * frequency changes or even inside device_open(). Only stale USB
+     * input warrants closing a live receiver. */
+    if (dev && !device_stalled()) return;
     next_pack_ns   = 0;
     if (iq_rec) {
         return;
     }
     if (dev) {
-        rtlsdr_cancel_async(dev);
         reader_stop();
         rtlsdr_close(dev);
         dev = NULL;
