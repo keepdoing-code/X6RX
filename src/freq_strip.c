@@ -164,12 +164,14 @@ static void ind_update_cb(Subject *subj, void *user_data) {
     ind_set(nr_label, param_i_get(cfg_nr));
     ind_set(nb_label, param_i_get(cfg_nb));
     ind_set(dnf_label, param_i_get(cfg_dnf));
+#ifndef BOARD_RTLSDR
     ind_set(rit_label, true);
     ind_set(xit_label, true);
     if (param_i_get(cfg_rit)) lv_obj_clear_flag(rit_label, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_add_flag(rit_label, LV_OBJ_FLAG_HIDDEN);
     if (param_i_get(cfg_xit)) lv_obj_clear_flag(xit_label, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_add_flag(xit_label, LV_OBJ_FLAG_HIDDEN);
+#endif
     call_fit();
     vision_fit();
 }
@@ -703,8 +705,13 @@ lv_obj_t *freq_strip_init(lv_obj_t *parent) {
     subject_subscribe_delayed((Subject *)cfg_nr, ind_update_cb, NULL);
     subject_subscribe_delayed((Subject *)cfg_nb, ind_update_cb, NULL);
     subject_subscribe_delayed((Subject *)cfg_dnf, ind_update_cb, NULL);
+#ifdef BOARD_RTLSDR
+    lv_obj_add_flag(rit_label, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(xit_label, LV_OBJ_FLAG_HIDDEN);
+#else
     subject_subscribe_delayed((Subject *)cfg_rit, ind_update_cb, NULL);
     subject_subscribe_delayed((Subject *)cfg_xit, ind_update_cb, NULL);
+#endif
     ind_update_cb(NULL, NULL);
 
     tx_label = make_label(top, LV_ALIGN_DEFAULT, 0, v ? &sony_24 : &sony_20, theme_hex(TC_accent));

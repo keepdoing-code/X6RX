@@ -75,7 +75,6 @@ extern buttons_group_t buttons_group_gen;
 extern buttons_group_t buttons_group_app;
 extern buttons_group_t buttons_group_key;
 extern buttons_group_t buttons_group_dfn;
-extern buttons_group_t buttons_group_dfl;
 extern buttons_group_t buttons_group_vm;
 
 void            buttons_init(lv_obj_t *parent);
@@ -107,6 +106,8 @@ void          (*buttons_hold_fn(const button_data_t *data))(button_data_t *);
 /* The press of F1-F5, or its hold */
 void            buttons_press(uint8_t n, bool hold);
 void            buttons_load_page_group(buttons_group_t group);
+/* The front FIL key's page: the filters, also VOL 3:3 in the GEN ring */
+void            buttons_load_filter_page(void);
 /* One of the group's pages is the one loaded (also while Hide buttons hides it) */
 bool            buttons_group_shown(buttons_group_t group);
 buttons_page_t *buttons_get_cur_page();

@@ -131,6 +131,11 @@ lv_obj_t *info_init(lv_obj_t *parent) {
 
     if (theme_shape.vision)
         lv_obj_add_flag(items[INFO_MODE], LV_OBJ_FLAG_HIDDEN);   /* big in the frequency strip */
+#ifdef BOARD_RTLSDR
+    lv_obj_add_flag(items[INFO_ATU], LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_flex_align(lv_obj_get_parent(items[INFO_VFO]), LV_FLEX_ALIGN_SPACE_EVENLY,
+                          LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+#endif
     lv_obj_set_style_text_font(items[INFO_CLUSTER], &sony_22, 0);
     lv_obj_set_style_text_color(items[INFO_WIFI], lv_color_hex(COLOR_ICON_IDLE), 0);
 
@@ -181,12 +186,14 @@ static void deck_set(int i, bool on) {
 }
 
 /* Still subscribed after a theme change to another layout: then there's nothing to update */
+#ifndef BOARD_RTLSDR
 static void deck_atu_update(Subject *subj, void *user_data) {
     if (!theme_shape.deck) return;
     bool on = param_i_get(cfg_atu_enabled);
 
     lv_obj_set_style_text_color(deck_ind[D_ATU], !on ? TC(text_mute) : cfg_atu_is_loaded() ? TC(text) : TC(err), 0);
 }
+#endif
 
 static void deck_update(Subject *subj, void *user_data) {
     static const char *const agc[] = {"AGC OFF", "AGC-S", "AGC-F", "AGC-A"};   /* radio_agc_t order */
@@ -202,9 +209,11 @@ static void deck_update(Subject *subj, void *user_data) {
     deck_set(D_NR, param_i_get(cfg_nr));
     deck_set(D_NB, param_i_get(cfg_nb));
     deck_set(D_DNF, param_i_get(cfg_dnf));
+#ifndef BOARD_RTLSDR
     deck_set(D_SPL, param_i_get(cfg_band_split));
     deck_set(D_RIT, param_i_get(cfg_rit));
     deck_set(D_XIT, param_i_get(cfg_xit));
+#endif
     lv_label_set_text(deck_ind[D_AGC], a <= radio_agc_auto ? agc[a] : "AGC");
     lv_obj_set_style_text_color(deck_ind[D_AGC], a == radio_agc_off ? TC(text_mute) : TC(ok), 0);
     lv_obj_set_style_bg_opa(deck_ind[D_AGC], a == radio_agc_off ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
@@ -325,6 +334,9 @@ static void deck_init(void) {
     }
 
     for (int i = 0; i < D_NUM; i++) {
+#ifdef BOARD_RTLSDR
+        if (i == D_SPL) break;  /* RX-only: omit SPL, ATU, RIT, XIT and their separators */
+#endif
         if (i == D_NR || i == D_AGC || i == D_SPL || i == D_RIT) {
             deck_bar(row);
         }
@@ -393,12 +405,14 @@ static void deck_init(void) {
                        (Subject *)cfg_xit, (Subject *)cfg_cur_mode, (Subject *)cfg_cur_filter_bw,
                        (Subject *)cfg_band_if_shift, (Subject *)cfg_mode_freq_step, (Subject *)cfg_mode_zoom};
     for (size_t i = 0; i < sizeof(subj) / sizeof(subj[0]); i++) subject_subscribe_delayed(subj[i], deck_update, NULL);
+#ifndef BOARD_RTLSDR
     subject_subscribe_delayed((Subject *)cfg_fg_freq, deck_atu_update, NULL);
     subject_subscribe_delayed((Subject *)cfg_atu_enabled, deck_atu_update, NULL);
     cfg_atu_loaded_subscribe_delayed(deck_atu_update, NULL);
+    deck_atu_update(NULL, NULL);
+#endif
     subject_subscribe_delayed((Subject *)main_call_subject, deck_call_cb, NULL);
     deck_update(NULL, NULL);
-    deck_atu_update(NULL, NULL);
 }
 
 /* names[i], "?" past the end of the table */
@@ -440,10 +454,12 @@ bool info_tx_blocked(void) {
 
 const char *info_params_vfo_label_get(void) {
     bool        b     = param_i_get(cfg_band_current_vfo) != RADIO_VFO_A;
+#ifndef BOARD_RTLSDR
     const char *shift = info_params_tx_shift_label();
 
     if (shift) return shift;
     if (param_i_get(cfg_band_split)) return b ? "SPL-B" : "SPL-A";
+#endif
     return b ? "VFO-B" : "VFO-A";
 }
 

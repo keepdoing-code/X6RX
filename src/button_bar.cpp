@@ -246,7 +246,7 @@ button_data_t btn_tx_pwr = knob([] { return text("TX power:\n%0.1f W", cfg_sm.p_
 button_data_t btn_dig_pwr = fn_btn(dig_pwr_label, dig_pwr_cb, &cfg_sm.p_pwr);
 button_data_t btn_ext_tune = fn_btn(ext_tune_label, [](button_data_t *) { ext_tune_toggle(); }, &cfg_sm.p_tune_pwr);
 
-/* DFL */
+/* The filter page (VOL 3): the filter low/high/BW and the tuning step */
 static button_data_t btn_flt_low = knob([] { return text("Filter low:\n%i Hz", cfg_sm.cp_cur_filter_low.get()); },
                                         CTRL_FILTER_LOW, &cfg_sm.cp_cur_filter_low);
 static button_data_t btn_flt_high = knob([] { return text("Filter high:\n%i Hz", cfg_sm.cp_cur_filter_high.get()); },
@@ -405,7 +405,8 @@ buttons_page_t buttons_page_rtty = {{&btn_rtty_p1, &btn_rtty_rate, &btn_rtty_shi
 
 /* ---- pages and groups; buttons_init() links the page buttons of a group in a ring ---- */
 
-static button_data_t btn_vol_p1 = page_btn("(VOL 1:2)"), btn_vol_p2 = page_btn("(VOL 2:2)");
+static button_data_t btn_vol_p1 = page_btn("(VOL 1:3)"), btn_vol_p2 = page_btn("(VOL 2:3)"),
+                     btn_vol_p3 = page_btn("(VOL 3:3)");
 static button_data_t btn_mfk_p1 = page_btn("(MFK 1:2)"), btn_mfk_p2 = page_btn("(MFK 2:2)");
 static button_data_t btn_app_p1 = page_btn("(APP 1:6)"), btn_app_p2 = page_btn("(APP 2:6)"),
                      btn_app_p3 = page_btn("(APP 3:6)"), btn_app_p4 = page_btn("(APP 4:6)"),
@@ -419,7 +420,7 @@ static button_data_t btn_mem_p1 = page_btn("(MEM 1:2)"), btn_mem_p2 = page_btn("
 buttons_page_t        buttons_page_vol_1 = {{&btn_vol_p1, &btn_vol, &btn_sql, &btn_rfg, &btn_gain_trim}};
 /* The receive-only SBC port: the GEN ring is what a receiver needs — no RIT/XIT, ATU, compressor or VOX
  * (those are the base's, and hw_rtlsdr ignores them), and the span lives on the Zoom knob (btn_zoom).
- * Four pages: the audio/front end, the front end/IF, then the waterfall's two */
+ * Five pages: the audio/front end, the front end/IF, the filters, then the waterfall's two */
 static buttons_page_t page_vol_2 = {{&btn_vol_p2, &btn_agc, &btn_pre, &btn_att, &btn_if_shift}};
 static buttons_page_t page_mfk_1 = {{&btn_mfk_p1, &btn_zoom, &btn_wf_ref, &btn_wf_mode, &btn_wf_speed}};
 static buttons_page_t page_mfk_2 = {{&btn_mfk_p2, &btn_wf_3d, &btn_3d_depth, &btn_3d_tilt, &btn_3d_floor}};
@@ -442,17 +443,16 @@ static buttons_page_t page_dfn_1 = {{&btn_dfn_p1, &btn_dnf, &btn_dnf_center, &bt
 static buttons_page_t page_dfn_2 = {{&btn_dfn_p2, &btn_nb, &btn_nb_level, &btn_nb_width}};
 static buttons_page_t page_dfn_3 = {{&btn_dfn_p3, &btn_nr, &btn_nr_level}};
 
-/* one page, no page button */
-static buttons_page_t page_dfl = {{&btn_flt_low, &btn_flt_high, &btn_flt_bw, &btn_step}};
+/* VOL 3: the filters (the page was the DFL group's own, reachable only by the front FIL key) */
+static buttons_page_t page_vol_3 = {{&btn_vol_p3, &btn_flt_low, &btn_flt_high, &btn_flt_bw, &btn_step}};
 
 static buttons_page_t page_mem_1 = {{&btn_mem_p1, &btn_mem[0], &btn_mem[1], &btn_mem[2], &btn_mem[3]}};
 static buttons_page_t page_mem_2 = {{&btn_mem_p2, &btn_mem[4], &btn_mem[5], &btn_mem[6], &btn_mem[7]}};
 
-buttons_group_t buttons_group_gen = {&buttons_page_vol_1, &page_vol_2, &page_mfk_1, &page_mfk_2};
+buttons_group_t buttons_group_gen = {&buttons_page_vol_1, &page_vol_2, &page_vol_3, &page_mfk_1, &page_mfk_2};
 buttons_group_t buttons_group_app = {&page_app_1, &page_app_2, &page_app_3, &page_app_4, &page_app_5, &page_app_6};
 buttons_group_t buttons_group_key = {&page_key_1, &page_key_2, &page_cw_1, &page_cw_2};
 buttons_group_t buttons_group_dfn = {&page_dfn_1, &page_dfn_2, &page_dfn_3};
-buttons_group_t buttons_group_dfl = {&page_dfl};
 buttons_group_t buttons_group_vm = {&page_mem_1, &page_mem_2};
 
 /* The APP pages as they come, four apps to a page in this order. Settings > Apps hides apps (cfg/apps_list.h, #351):
@@ -483,7 +483,7 @@ static struct {
 } groups[] = {
     {buttons_group_gen, ARRAY_SIZE(buttons_group_gen)}, {buttons_group_app, ARRAY_SIZE(buttons_group_app)},
     {buttons_group_key, ARRAY_SIZE(buttons_group_key)}, {buttons_group_dfn, ARRAY_SIZE(buttons_group_dfn)},
-    {buttons_group_dfl, ARRAY_SIZE(buttons_group_dfl)}, {buttons_group_vm, ARRAY_SIZE(buttons_group_vm)},
+    {buttons_group_vm, ARRAY_SIZE(buttons_group_vm)},
 };
 
 /* ---- the slots on screen ---- */
@@ -871,22 +871,6 @@ void buttons_page_text(char *out, size_t size) {
 static void say_page(buttons_page_t *page) {
     button_data_t *first = page->items[0];
 
-    if (page == &page_dfl && voice_auto_active()) {    /* DFL's one page has no page button to name it */
-        char s2[300];
-        size_t n2 = (size_t)snprintf(s2, sizeof(s2), "Filter page");
-
-        for (int i = 0; i < 5 && n2 + 8 < sizeof(s2); i++) {
-            button_data_t *d = page->items[i];
-
-            if (!d) continue;
-            const char *t = button_text(d);
-
-            if (!t || !t[0]) continue;
-            n2 += snprintf(s2 + n2, sizeof(s2) - n2, "%s F%d %s", i == 0 ? "." : ",", i + 1, t);
-        }
-        voice_say_clean(s2, true);
-        return;
-    }
     if (voice_auto_active() && (!first || first->type != BTN_TEXT || !first->label || first->label[0] != '(')) {
         char keys[300];
 
@@ -1010,6 +994,11 @@ void buttons_press(uint8_t n, bool hold) {
     if (voice_auto_active() && voice_say_count() == said && slots[n].data == d) {
         voice_say_clean(button_text(d), false);
     }
+}
+
+/* The front FIL key: straight to the filters, which the GEN key also cycles as VOL 3:3 */
+void buttons_load_filter_page(void) {
+    buttons_load_page(&page_vol_3);
 }
 
 /* A group's key: its next page when one of its pages is shown, else its first */

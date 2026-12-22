@@ -959,7 +959,8 @@ static void mode_key(keypad_key_t key, bool hold) {
 }
 
 /* The keys over the buttons: their pages, or the action given to the long press. The hand
- * mic FIL is the DFL key */
+ * mic FIL (KEYPAD_DFL) is not here: its tap goes straight to the filter page, now VOL 3:3 of
+ * the GEN ring (page_key below) */
 static const struct {
     keypad_key_t    key;
     buttons_page_t  **pages;
@@ -969,10 +970,9 @@ static const struct {
     {KEYPAD_APP, buttons_group_app, &params.long_app},
     {KEYPAD_KEY, buttons_group_key, &params.long_key},
     {KEYPAD_DFN, buttons_group_dfn, &params.long_dfn},
-    {KEYPAD_DFL, buttons_group_dfl, &params.long_dfl},
 };
 
-/* The group of buttons a key's tap steps through: GEN APP KEY DFN DFL (page_keys) and VM; NULL for the others */
+/* The group of buttons a key's tap steps through: GEN APP KEY DFN (page_keys) and VM; NULL for the others */
 static buttons_page_t **key_group(keypad_key_t key) {
     if (key == KEYPAD_VM) {
         return buttons_group_vm;
@@ -988,6 +988,19 @@ static buttons_page_t **key_group(keypad_key_t key) {
 /* step false: the tap brought hidden buttons back over its own group's page, which stays (front_key_cb). The APP
  * grid still opens: it is the tap's own job, not a page */
 static bool page_key(keypad_key_t key, bool tap, bool hold, bool step) {
+    /* The front FIL key: the filter page (VOL 3:3 of the GEN ring) at once, its long press the
+     * action set for it. Not a group of its own any more (F14) */
+    if (key == KEYPAD_DFL) {
+        if (tap) {
+            close_apps();
+            if (step) {
+                buttons_load_filter_page();
+            }
+        } else if (hold) {
+            main_screen_action(params.long_dfl);
+        }
+        return true;
+    }
     for (size_t i = 0; i < sizeof(page_keys) / sizeof(page_keys[0]); i++) {
         if (page_keys[i].key != key) {
             continue;
@@ -1212,7 +1225,7 @@ static void front_key_cb(lv_event_t *e) {
         wf_full_set(false);
         text_full_set(false);
         woke_key = ev->key;
-    } else if (full && tap && (key_group(ev->key) || ev->key == KEYPAD_MSG)) {
+    } else if (full && tap && (key_group(ev->key) || ev->key == KEYPAD_MSG || ev->key == KEYPAD_DFL)) {
         if (key_group(ev->key) && buttons_group_shown(key_group(ev->key))) {
             woke_group = ev->key;
         }
