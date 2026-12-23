@@ -23,9 +23,9 @@
 /* The SBC's panel is landscape HDMI (5", capacitive): no 90° blit, fbdev copies it as it is,
  * and drm_init() falls back to fbdev - the normal path for that screen */
 #define BOARD_FB_ROTATE_90  0
-/* The IQ span at zoom 1: hw_rtlsdr's stream is 256 kS/s, +-128 kHz. The X6100's and the
+/* The IQ span at zoom 1: hw_rtlsdr's stream is 512 kS/s, +-256 kHz. The X6100's and the
  * X6200's base send +-50 kHz of IQ (the X6200's own PSD has its own span) */
-#define BOARD_SPAN_HZ       256000
+#define BOARD_SPAN_HZ       512000
 #else
 #define BOARD_SPAN_HZ       100000
 #endif

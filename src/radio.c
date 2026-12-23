@@ -3308,7 +3308,7 @@ static void * radio_thread(void *arg) {
         morse_limit_check();
 
 #ifdef BOARD_RTLSDR
-        /* The SBC's packet is 2 ms of IQ (512 samples at 256 kS/s); hw_flow_read() waits the
+        /* The SBC's packet is 1 ms of IQ (512 samples at 512 kS/s); hw_flow_read() waits the
          * rest of each period itself, so the radio's fixed 2 ms sleep would leave every next
          * packet late */
         radio_tick();

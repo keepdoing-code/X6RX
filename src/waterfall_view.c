@@ -1634,11 +1634,11 @@ static void image_redraw(int new_row) {
     }
     wfp_top = top;
     if (!full && wfp_center != wf_center_freq) {
-        /* Rounded, not truncated: the dial moves in steps of a few pixels, and the whole pixels the picture can take
-         * were all the step got. The part of a pixel left over then stayed in wfp_center, and every next step slid the
-         * picture a little less than the scale moved: a pixel's worth of lag built up in one direction, then went in
-         * one jump. Rounded halves it (half a pixel each way) and it no longer builds up */
-        px   = (int32_t) llround((double)((int64_t) wf_center_freq - wfp_center) * WIDTH / (double) span);
+        /* Round a slide to the nearest pixel, keeping the current column on a tie.
+         * llround(+0.5) and llround(-0.5) otherwise undo one another on every row. */
+        int64_t delta = ((int64_t) wf_center_freq - wfp_center) * WIDTH;
+        int64_t bias = (span - 1) / 2;
+        px = (int32_t)((delta + (delta < 0 ? -bias : bias)) / span);
         full = LV_ABS(px) >= WIDTH / 2;
     }
     if (full) {

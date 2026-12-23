@@ -1,12 +1,12 @@
 /*
  *  SPDX-License-Identifier: LGPL-2.1-or-later
  *
- *  OpenX6X00 - an RTL-SDR receiver behind hw.h: the stream is the dongle's IQ, 256 kS/s
+ *  OpenX6X00 - an RTL-SDR receiver behind hw.h: the stream is the dongle's IQ, 512 kS/s
  *  complex float32, 512 samples a packet - the same shape as the X6100's base sends, so
  *  radio.c, dsp.cpp and the apps read it as any radio's (cmake -DHW_BACKEND=rtlsdr,
  *  -DSBC_BUILD=ON on the SBC; the board's devices are src/board.h's BOARD_RTLSDR).
  *  The dongle itself runs at 2.56 MS/s - the RTL-SDR Blog V4's stable optimum - and a
- *  320-tap FIR decimates it by ten down to the stream's rate (see HW_RATE and reader_cb).
+ *  160-tap FIR decimates it by five down to the stream's rate (see HW_RATE and reader_cb).
  *
  *  The radio's settings are registers here; the only thing that leaves is the center frequency
  *  (rtlsdr_set_center_freq when the active VFO turns) and the packets. Nothing transmits:
@@ -29,7 +29,7 @@
  *                     RTLSDR_GAIN stands in only
  *                     while the register is still 0, before radio.c has written it
  *      RTLSDR_INVERT  1 (the default): conjugate the IQ, as above; 0: leave it
- *      RTLSDR_IQ      a recording to play instead of the dongle: 256 kS/s complex float32
+ *      RTLSDR_IQ      a recording to play instead of the dongle: 512 kS/s complex float32
  *                     (I and Q interleaved), centred on the dial and the stream's own way
  *                     up, as HOST_STUB_IQ's is - then the packets come from the file, round
  *                     and round, and no device is opened
@@ -39,6 +39,7 @@
 
 #define _GNU_SOURCE
 #include "../hw.h"
+#include "../../board.h"
 
 #include <rtl-sdr.h>   /* librtlsdr's header, hyphenated in upstream and the rtl-sdr-blog fork */
 
@@ -56,31 +57,23 @@
 #include <arm_neon.h>
 #endif
 
-#define SAMPLE_RATE     256000      /* the stream the GUI reads: 256 kS/s, +-128 kHz */
-#define SAMPLES         512         /* per packet, as the X6100's fp32 packet (2 ms here) */
+#define SAMPLE_RATE     BOARD_SPAN_HZ
+#define SAMPLES         512         /* 1 ms */
 #define USB_TRANSFERS   12
 #define READ_BLOCK      4096        /* bytes per read from the dongle, /4 buffers of it: 16384 B */
-#define RING_SAMPLES    (READ_BLOCK * 16)   /* the ring between the reader and the packets: 0.26 s */
-#define IQ_SAMPLES      1000000             /* RTLSDR_IQ's recording: ~3.9 s at 256 kS/s, 8 MB */
+#define RING_SAMPLES    (READ_BLOCK * 32)   /* 0.256 s */
+#define IQ_SAMPLES      1000000             /* ~1.95 s at 512 kS/s, 8 MB */
 
 #define RETUNE_FLUSH_HZ 20000       /* a retune within this of the last flushed one keeps the
                                     * ring: a dial step mislabels its IQ by a few percent of the
                                     * span for a moment, while a flush empties it into silence -
                                     * and silence collapses the waterfall's colour scale */
 
-/* The dongle's own rate: the RTL-SDR Blog V4 is stable at 2.56 MS/s (28.8 MHz / 11.25) and
- * the E4K resampler cannot go below ~225 kHz at its 28.8 MHz crystal, so a 256 kS/s stream
- * is a decimation by ten here: 2.56 MS/s is 5.12 MB/s over USB, fine on EHCI */
+/* Keep the V4 at 5.12 MB/s over USB. Twice the outputs, half the taps per output. */
 #define HW_RATE         2560000
-#define DECIM           (HW_RATE / SAMPLE_RATE)          /* 10 */
-#define FIR_N           320              /* 320 Hamming taps decimate 2.56 MS/s to 256 kS/s: cutoff
-                                          * 114 kHz, the transition ~26 kHz leaves the passband flat
-                                          * out to +-101 kHz and the stopband from ~127 kHz, so the
-                                          * stream's +-100 kHz is clean and what folds back at the
-                                          * band edge is out of band (a 192-tap filter here would put
-                                          * the transition at 43 kHz). The dot-product loop stays
-                                          * rolled - GCC's full unroll spilled registers and cost a
-                                          * third of the time (measured on the board) */
+#define DECIM           (HW_RATE / SAMPLE_RATE)
+#define FIR_N           160
+_Static_assert(DECIM == 5 && HW_RATE % SAMPLE_RATE == 0 && FIR_N % 8 == 0, "RTL FIR geometry");
 
 static int32_t  reg_i[HW_PARAM_COUNT];
 static float    reg_f[HW_PARAM_COUNT];
@@ -157,7 +150,7 @@ static int rfg_to_gain(int32_t rfg) {
                                     * own gain barely moves the level here, so a tight band
                                     * made the loop nibble step by step forever) */
 #define AGC_UP_DB        8.0f      /* below it by this: gain up (the wider side: no hunting) */
-#define AGC_ALPHA        0.05f     /* the level's smoothing, ~40 ms at a 2 ms packet */
+#define AGC_ALPHA        0.02532f  /* 1 - sqrt(1 - 0.05): same smoothing with 1 ms packets */
 #define AGC_PEAK_MAX     0.90f     /* a sample over this in a packet: the ADC nears full scale */
 
 #define AGC_ATTACK_NS 20000000ULL  /* the way down bites this fast, whatever the mode */
@@ -294,6 +287,12 @@ static uint64_t now_ns(void) {
 }
 
 static float _Complex ring[RING_SAMPLES];
+/* One frequency per aligned packet. Zero marks a packet crossing a tune.
+ * The USB thread and the radio thread access these fields under ring_lock. */
+_Static_assert(RING_SAMPLES % SAMPLES == 0, "whole IQ packets");
+static uint32_t ring_hz[RING_SAMPLES / SAMPLES];
+static uint32_t input_hz;
+static unsigned settling_blocks;
 static size_t          ring_head, ring_count;
 static pthread_mutex_t ring_lock = PTHREAD_MUTEX_INITIALIZER;
 static atomic_ullong   last_rx_ns;  /* when the last sample came: a wedged dongle stops sending */
@@ -305,22 +304,35 @@ static bool ring_push(const float _Complex *s, size_t n) {
         pthread_mutex_unlock(&ring_lock);
         return false;
     }
+    uint32_t hz = input_hz;
+    if (settling_blocks) {
+        settling_blocks--;
+        hz = 0;
+    }
+    /* Evict whole packets only: two frequencies must never share a live tag. */
+    while (ring_count + n > RING_SAMPLES) {
+        ring_head = (ring_head + SAMPLES) % RING_SAMPLES;
+        ring_count -= SAMPLES;
+    }
     for (size_t i = 0; i < n; i++) {
-        ring[(ring_head + ring_count) % RING_SAMPLES] = s[i];
-        if (ring_count == RING_SAMPLES) {
-            ring_head = (ring_head + 1) % RING_SAMPLES;   /* full: the oldest goes, a live receiver */
-        } else {
-            ring_count++;
-        }
+        size_t pos = (ring_head + ring_count) % RING_SAMPLES;
+        if (pos % SAMPLES == 0)
+            ring_hz[pos / SAMPLES] = hz;
+        else if (i == 0 && ring_hz[pos / SAMPLES] != hz)
+            ring_hz[pos / SAMPLES] = 0;
+        ring[pos] = s[i];
+        ring_count++;
     }
     pthread_mutex_unlock(&ring_lock);
     atomic_store(&last_rx_ns, now_ns());
     return true;
 }
 
-static size_t ring_pull(float _Complex *dst, size_t want) {
+static size_t ring_pull(float _Complex *dst, uint32_t *hz) {
     pthread_mutex_lock(&ring_lock);
-    size_t n = ring_count < want ? 0 : want;
+    size_t n = ring_count < SAMPLES ? 0 : SAMPLES;
+    if (n)
+        *hz = ring_hz[ring_head / SAMPLES];
     for (size_t i = 0; i < n; i++) {
         dst[i] = ring[(ring_head + i) % RING_SAMPLES];
     }
@@ -337,17 +349,16 @@ static void ring_flush(void) {
     pthread_mutex_lock(&ring_lock);
     ring_head  = 0;
     ring_count = 0;
+    input_hz = center_hz;
+    settling_blocks = 0;
     discard_blocks = USB_TRANSFERS + 1; /* pending USB transfers and the callback in progress */
     pthread_mutex_unlock(&ring_lock);
 }
 
 /* ---- The dongle ----------------------------------------------------------------------------- */
 
-/* The decimator: 2.56 MS/s from the dongle down to the stream's 256 kS/s. A windowed-sinc
- * lowpass, cutoff 114 kHz (half the output rate less the Hamming transition's share), Hamming
- * window, 320 taps — the transition is ~26 kHz wide, so the passband holds flat out to +-101 kHz
- * and the stopband starts from ~127 kHz: the stream's +-100 kHz is clean and what folds back at
- * the band edge is out of band.
+/* The decimator: 2.56 MS/s to 512 kS/s, Hamming window, 228 kHz cutoff.
+ * The ~52 kHz transition leaves a flat passband to about +-202 kHz.
  * The block is unpacked into floats in front of a prefix of the previous block's last FIR_N-1
  * samples, so every output is one contiguous dot product starting at its own sample index:
  * no history ring, no divides, no per-sample bookkeeping. The loop stays rolled into four FMA
@@ -366,8 +377,7 @@ static void decim_init(void) {
         return;
     }
     coef_ready = true;
-    /* Cutoff 114 kHz: 14 kHz under the output Nyquist, about the 320-tap Hamming transition's half */
-    const double fc = ((float)(SAMPLE_RATE / 2 - 14000)) / HW_RATE;
+    const double fc = (SAMPLE_RATE / 2.0 - 28000) / HW_RATE;
     double sum = 0.0;
     for (int i = 0; i < FIR_N; i++) {
         const double x = i - (FIR_N - 1) / 2.0;
@@ -391,20 +401,19 @@ static void decim_reset(void) {
 }
 
 /* The decimator's amplitude response, for the display (the waterfall and the spectrum trace).
- * The FIR is flat to about +-101 kHz and falls through its transition band (decim_init), so the
+ * The FIR is flat to about +-202 kHz and falls through its transition band (decim_init), so the
  * picture's outer ~20% reads low: its edges look less sensitive than its middle, and
  * hw_antialias_gain_db() is what a flat noise floor needs to read flat to the edges again. The
  * display shows a bin's power, |FFT|^2, and the decimated stream is the input through this FIR,
- * so the floor's own roll-off is -20*log10|H(f)| (about 4 dB at +-112 kHz, 16 dB at +-120 kHz,
- * measured on the board).
- * The correction is capped at AA_MAX_DB, at the transition edge: past +-120 kHz the bin is the
+ * so the correction is -20*log10|H(f)| (about 4 dB at +-224 kHz, 16 dB at +-240 kHz).
+ * The correction is capped at AA_MAX_DB, at the transition edge: past +-240 kHz the bin is the
  * FIR's stopband - folded noise and the tuner's spurs, with nothing in band to restore - and a
  * big boost there lifted the retune's own transient into the picture. On a SMALL dial step the
  * ring is not flushed (RETUNE_FLUSH_HZ, hw_flow_read), so that burst reaches the display, and the
  * correction is symmetric, so it read as a bright flash on BOTH edges. Capping at the transition
  * edge keeps the floor flat where the filter still passes and leaves the stopband to itself (F18) */
 #define AA_STEPS    256
-#define AA_MAX_DB   16.0f               /* the transition edge: +-120 kHz, |H| ~ -16 dB */
+#define AA_MAX_DB   16.0f               /* near +-240 kHz */
 static float aa_db[AA_STEPS + 1];
 static bool  aa_ready;
 
@@ -594,7 +603,7 @@ static bool device_open(void) {
     }
     decim_init();
     /* The dongle's rate, not the stream's: 2.56 MS/s is the V4's stable optimum and
-     * reader_cb decimates by ten to the stream's 256 kS/s */
+     * reader_cb decimates by five to the stream's 512 kS/s */
     r = rtlsdr_set_sample_rate(d, HW_RATE);
     if (r != 0) {
         fprintf(stderr, "hw_rtlsdr: cannot set sample rate %d: %d\n", HW_RATE, r);
@@ -650,7 +659,7 @@ static void iq_load(void) {
         fprintf(stderr, "RTLSDR_IQ: %s: cannot open\n", e);
         return;
     }
-    if (!(iq_rec = malloc(IQ_SAMPLES * sizeof(*iq_rec)))) {     /* ~3.9 s at 256 kS/s: enough to see and to demodulate */
+    if (!(iq_rec = malloc(IQ_SAMPLES * sizeof(*iq_rec)))) {
         fprintf(stderr, "RTLSDR_IQ: %s: out of memory\n", e);
         fclose(f);
         return;
@@ -923,7 +932,7 @@ static bool device_stalled(void) {
 
 bool hw_flow_read(hw_pack_t *p) {
     uint64_t now = now_ns();
-    const uint64_t period = (uint64_t)SAMPLES * 1000000000ULL / SAMPLE_RATE;   /* 2 ms */
+    const uint64_t period = (uint64_t)SAMPLES * 1000000000ULL / SAMPLE_RATE;
 
     /* The retune the dial asked for since the packet before: now, between packets, on this
      * thread — the dongle, the ring and the decimator change here, and the packets say so */
@@ -947,6 +956,11 @@ bool hw_flow_read(hw_pack_t *p) {
             if (retry_ns)
                 rtlsdr_set_center_freq(dev, (uint32_t)center_hz);
         }
+        if (!jump) {
+            pthread_mutex_lock(&ring_lock);
+            input_hz = 0;
+            pthread_mutex_unlock(&ring_lock);
+        }
         int direct = rtlsdr_get_direct_sampling(dev);
         int rc = rtlsdr_set_center_freq(dev, (uint32_t)want);
         if (rc != 0) {
@@ -959,10 +973,14 @@ bool hw_flow_read(hw_pack_t *p) {
             rtlsdr_set_tuner_gain(dev, atomic_load(&applied_gain_db10));
         }
         center_hz = want;
-        /* A small step keeps the stream whole: the ring's old-centre IQ is mislabelled by
-         * only the step, for a moment. A jump across the dial (another band, a click) empties
-         * it, so no sample of the frequency left shows at the wrong one */
-        if (jump) {
+        if (!jump) {
+            pthread_mutex_lock(&ring_lock);
+            input_hz = center_hz;
+            /* The callback in flight and the USB block spanning the retune.
+             * Still play them, but don't put them in the spectrum. */
+            settling_blocks = 2;
+            pthread_mutex_unlock(&ring_lock);
+        } else {
             if (rtlsdr_reset_buffer(dev) != 0) {
                 retry_ns = now_ns() + 50000000ULL;
                 return false;
@@ -997,7 +1015,7 @@ bool hw_flow_read(hw_pack_t *p) {
     }
     if (now < next_pack_ns) {
 #ifdef BOARD_RTLSDR
-        /* The packet is 2 ms of IQ (512 samples at 256 kS/s): radio.c's 2 ms sleep after a
+        /* The packet is 1 ms of IQ (512 samples at 512 kS/s): radio.c's 2 ms sleep after a
          * packet would put every next one behind. Wait the rest of the period here instead
          * (capped, so the radio thread still wakes for its timers and the watchdog) */
         uint64_t wait = next_pack_ns - now;
@@ -1016,6 +1034,7 @@ bool hw_flow_read(hw_pack_t *p) {
 
     static float _Complex buf[SAMPLES];
     size_t got = 0;
+    uint32_t packet_hz = center_hz;
 
     if (iq_rec) {
         for (int i = 0; i < SAMPLES; i++) {
@@ -1026,7 +1045,7 @@ bool hw_flow_read(hw_pack_t *p) {
         if (device_stalled()) {
             return false;
         }
-        got = ring_pull(buf, SAMPLES);
+        got = ring_pull(buf, &packet_hz);
         if (!got) {
             next_pack_ns = now + 500000ULL;
             return false;
@@ -1117,7 +1136,8 @@ bool hw_flow_read(hw_pack_t *p) {
     p->samples   = buf;
     p->n_samples = SAMPLES;
     p->tx        = false;
-    p->lo_freq   = (uint32_t)center_hz;
+    p->vary_freq = packet_hz == 0;
+    p->lo_freq   = packet_hz ? packet_hz : (uint32_t)center_hz;
     /* No battery, no tuner, no warnings: the SBC runs on a supply. bat_missing keeps the GUI's
      * battery bar and the low-battery power-off off (radio.c's bat_watch) */
     p->bat_missing = true;

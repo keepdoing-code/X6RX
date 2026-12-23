@@ -7,9 +7,9 @@
  *  the IQ of the SDR becomes the audio of the headphones and of the decoders, the same
  *  way the X6100's base does it there.
  *
- *  The chain, on the 512 IQ samples of dsp_samples() at 256 kHz:
+ *  Two 1 ms packets feed each 2 ms audio block:
  *
- *      IQ 256 kHz --decim /8--> 32 kHz --> per mode --> AGC --> PulseAudio
+ *      IQ 512 kHz --/2--> 256 kHz --/8--> 32 kHz --> per mode --> AGC --> PulseAudio
  *
  *  SSB/CW: NCO at the centre of the filter band (0 for CW), complex LPF over the band,
  *  the real part is the audio; AM: the LPF over the band, the envelope, a DC blocker
@@ -56,10 +56,13 @@ extern "C" {
     #include "board.h"
 }
 
-#define IQ_RATE     256000              /* the IQ of hw_rtlsdr into dsp_samples(): +-128 kHz */
+#define IQ_RATE     256000              /* internal rate, after the audio branch's /2 */
+#ifdef BOARD_RTLSDR
+static_assert(BOARD_SPAN_HZ == 2 * IQ_RATE);
+#endif
 #define IQ_DECIM    8                   /* the demodulator's decimation: 256 kHz -> 32 kHz */
 #define AF_RATE     (IQ_RATE / IQ_DECIM)
-#define IQ_BLK      512                 /* hw_rtlsdr's packet, samples of IQ */
+#define IQ_BLK      512                 /* 2 ms at the internal rate */
 #define AF_BLK      (IQ_BLK / IQ_DECIM) /* 64: what demod_block() takes at AF_RATE */
 #define WFM_D1      4                   /* WFM audio: 256 -> 64 kHz */
 #define WFM_D2      2                   /* WFM audio: 64 -> 32 kHz */
@@ -95,6 +98,13 @@ enum demod_kind {
  * thread; the ring's mutex belongs to the two: the demod writes, the play thread reads. */
 static firdecim_crcf  decim;            /* IQ /8, kept across rebuilds */
 static std::atomic<bool> reset_capture{true};
+static firdecim_crcf rx_half;
+static unsigned int half_fill;
+
+static void reset_half() {
+    half_fill = 0;
+    firdecim_crcf_reset(rx_half);
+}
 static nco_crcf       nco;              /* SSB: the centre of the band */
 static firfilt_cccf   cplx_lpf;         /* SSB/CW/AM/FM: the complex LPF at DC */
 static firfilt_rrrf   af_lpf;           /* FM: the audio LPF */
@@ -387,6 +397,7 @@ static void build(int mode, int32_t from, int32_t to) {
     }
     audio_rx_flush();
     reset_capture = true;
+    reset_half();
     if (decim)
         firdecim_crcf_reset(decim);
     nb_reset();
@@ -663,6 +674,7 @@ static void on_tx_end() {
     rd = wr = count = 0;
     audio_rx_flush();
     reset_capture = true;
+    reset_half();
     agc_gain = 1.0f;
     fm_prev  = std::complex<float>(0.0f, 0.0f);
     wfm_prev = std::complex<float>(0.0f, 0.0f);
@@ -691,6 +703,10 @@ static void on_tx_end() {
 }
 
 void rx_demod_init(void) {
+    /* Keep WFM's discriminator, AGC and NR at their existing rates. */
+    rx_half = firdecim_crcf_create_kaiser(2, 8, 60.0f);
+    firdecim_crcf_set_scale(rx_half, 0.5f);
+    half_fill = 0;
     /* 129 taps (delay 8 symbols) at /8 keep the Kaiser's passband flat to ~12 kHz, -6 dB at
      * the 16 kHz cutoff and 60 dB down from ~20 kHz: the +-6.4 kHz of a non-WFM channel filter
      * is well inside, and the 512 inputs give 64 outputs at 32 kHz */
@@ -719,6 +735,7 @@ void rx_demod_retune(void) {
     }
     audio_rx_flush();
     reset_capture = true;
+    reset_half();
     /* The AGC's gain stays, as on a mode or band change in build(): the receiver and its noise
      * floor did not move, only the dial did, so the gain that held the old frequency holds this
      * one too and the fade covers the rest. Slamming it to 1.0 (the reset's old way) started
@@ -800,6 +817,16 @@ void rx_demod_feed(liquid_float_complex *iq, uint16_t n, int32_t filter_from, in
         build(mode, filter_from, filter_to);
     }
 
+    static liquid_float_complex narrow[IQ_BLK];
+    if (n != IQ_BLK)
+        return;
+    firdecim_crcf_execute_block(rx_half, iq, n / 2, narrow + half_fill);
+    half_fill += n / 2;
+    if (half_fill < IQ_BLK)
+        return;
+    half_fill = 0;
+    iq = narrow;
+
     /* WFM demodulates at IQ, before the decim: the FM broadcast's ±75 kHz deviation does
      * not fit through the 32 kHz pipe, so the discriminator and its filters run at 256 kHz
      * and only the audio decimates to 32 kHz */
@@ -843,6 +870,7 @@ void rx_demod_destroy(void) {
         delete player;
         player = NULL;
     }
+    if (rx_half) { firdecim_crcf_destroy(rx_half); rx_half = NULL; }
     if (decim)  { firdecim_crcf_destroy(decim);  decim  = NULL; }
     if (nco)      { nco_crcf_destroy(nco);      nco      = NULL; }
     if (cplx_lpf) { firfilt_cccf_destroy(cplx_lpf); cplx_lpf = NULL; }

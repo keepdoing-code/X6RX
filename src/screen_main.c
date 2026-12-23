@@ -2214,7 +2214,7 @@ static void on_span_change(Subject *subj, void *user_data) {
 }
 
 /* A big IF shift would put the VFO off a zoomed waterfall: zoom out until it is within
- * 40% of the zoomed span (40 kHz of 100 kHz, 102.4 kHz of the SBC's 256 kHz) */
+ * 40% of the zoomed span (40 kHz of 100 kHz, 204.8 kHz of the SBC's 512 kHz) */
 static void on_if_shift_zoom(Subject *subj, void *user_data) {
     uint32_t shift = abs(param_i_get(cfg_band_if_shift));
     uint32_t zoom  = param_i_get(cfg_mode_zoom);

@@ -134,9 +134,9 @@ class Panorama {
         if (filled < nfft)
             return;
         if (sample_clock) {
-            /* Two RTL packets are 4 ms at every zoom. Keep the overlap at
+            /* Four RTL packets are 4 ms at every zoom. Keep the overlap at
              * higher zoom so the line rate is independent of USB jitter. */
-            filled = nfft - 2 * n;
+            filled = nfft - 4 * n;
         } else {
             uint64_t now = get_time();
             if (now - last < ms)
@@ -346,7 +346,7 @@ static void feed(cfloat *x, uint16_t n, firdecim_crcf decim, Panorama *sp, Panor
      * sends the narrowed stream — decim is NULL then). Both the spectrum and, with "Line, zoom"
      * on, the waterfall are made from the narrowed stream: narrower bins, real detail — not the
      * same bins of the whole span spread over fewer Hz, which was a stretch, not a zoom */
-    bool  sp_on  = spectrum_on();
+    bool  sp_on  = sp && spectrum_on();
     bool  wf_dec = wf && waterfall_zoomed();
 #ifdef BOARD_RTLSDR
     constexpr bool sample_clock = true;
@@ -536,8 +536,8 @@ static void auto_levels(uint64_t now) {
 }
 
 #ifdef BOARD_RTLSDR
-/* F18: the anti-alias FIR rolls off at the span's edges (hw_rtlsdr.c: flat to about +-101 kHz,
- * into the stopband by 127 kHz), so the display's outer ~20% reads low: its edges look less
+/* F18: the anti-alias FIR rolls off at the span's edges (hw_rtlsdr.c: flat to about +-202 kHz,
+ * into the stopband by 256 kHz), so the display's outer ~20% reads low: its edges look less
  * sensitive than its middle. The decimated stream is the input through that FIR, and a bin shows
  * its power, so hw_antialias_gain_db() is the figure to add back and a flat noise floor reads
  * flat to the edges again. On top of that a small left/right slope is left - a tuner a touch off
@@ -614,17 +614,15 @@ void dsp_samples(cfloat *buf_samples, uint16_t size, bool tx, uint32_t base_freq
         if (step > SPAN_HZ)
             floor_reset = true;   /* another band */
 
-        /* Only a jump the dongle actually flushed deserves a clean chain (see RETUNE_FLUSH_HZ):
-         * within it the IQ is unbroken, and resetting the demod and the FFT means per step did
-         * exactly the harm the retune is meant to avoid — the buffered audio went and the
-         * waterfall flicked on every step of the dial */
+        /* Small steps keep audio continuous. The display has its own boundary below. */
         if (step > RETUNE_FLUSH_HZ) {
-            wf_rx->reset();
-            sp_rx->reset();
 #ifdef BOARD_RTLSDR
             /* The dial turned: the demodulator's AGC, phase and filters are of the old frequency,
              * they start clean so the retune is not a burst in the headphones */
             rx_demod_retune();
+#else
+            wf_rx->reset();
+            sp_rx->reset();
 #endif
         }
         cur_freq = base_freq;
@@ -641,12 +639,27 @@ void dsp_samples(cfloat *buf_samples, uint16_t size, bool tx, uint32_t base_freq
     Panorama *wf = vary_freq ? NULL : (tx ? wf_tx : wf_rx);
 
     pthread_mutex_lock(&mux);
+#ifdef BOARD_RTLSDR
+    /* No FFT window or accumulated power may straddle two RF centres.
+     * Mixed USB packets still feed audio, even when tuning continuously. */
+    static uint32_t display_hz;
+    if (vary_freq) {
+        sp = nullptr;
+        display_hz = 0;
+    } else if (!tx && base_freq && base_freq != display_hz) {
+        wf_rx->reset();
+        sp_rx->reset();
+        if (decim_rx)
+            firdecim_crcf_reset(decim_rx);
+        display_hz = base_freq;
+    }
+#endif
     feed(buf_samples, size, tx ? decim_tx : decim_rx, sp, wf);
 #ifdef BOARD_RTLSDR
     /* This board has no base: the demodulator of the audio is here, on the IQ of feed() */
     rx_demod_feed(iq, size, filter_from, filter_to, (int)cur_mode, tx);
 #endif
-    if (spectrum_on())
+    if (sp && spectrum_on())
         spectrum_frame(sp, now, tx, base_freq, fft_dec);
     pthread_mutex_unlock(&mux);
 
@@ -857,10 +870,14 @@ void dsp_init() {
     psd_wf_tx = new PsdFrames(RADIO_SAMPLES);
     std::fill(sp_shown, sp_shown + SPECTRUM_NFFT, (float)S_MIN);
 
-    /* DC blocker, the IQ at 256 kS/s: alpha 0.0002 puts its corner near 8 Hz (0.005 was ~200 Hz),
+    /* DC blocker: keep the RTL corner near 8 Hz as the IQ rate changes,
      * so the notch it leaves on the dongle's LO - hidden under the VFO line at zoom 1 - stays under
      * a pixel even at zoom 16, where 200 Hz was a tens-of-pixels dark band by the line (#22) */
+#ifdef BOARD_RTLSDR
+    dc_block = iirfilt_cccf_create_dc_blocker(2.0f * M_PI * 8 / SPAN_HZ);
+#else
     dc_block = iirfilt_cccf_create_dc_blocker(0.0002f);
+#endif
     settle = settle_frames();
     sp_time = wf_time = sm_time = floor_time = get_time();
 

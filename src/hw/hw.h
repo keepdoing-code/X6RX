@@ -195,7 +195,7 @@ int32_t hw_rf_gain_db10(void);
 /* The RTL-SDR's anti-alias FIR response at |hz| from the centre, as the dB to add back to a bin
  * so the waterfall's and the trace's noise floor reads flat across the span (dsp.cpp): the display
  * shows a bin's power, so that is -20*log10|H(f)|. Capped at the filter's transition edge,
- * +-120 kHz - past it the bin is stopband noise, and a bigger boost lifted the retune's transient
+ * +-240 kHz - past it a bigger boost lifted the retune's transient
  * into the picture as a bright flash on both edges.
  * Display only: the demodulator works at the centre, where the filter is flat */
 float hw_antialias_gain_db(int32_t hz);

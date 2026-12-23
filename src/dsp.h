@@ -28,7 +28,7 @@ extern "C" {
 
 #define AUDIO_DECIM 4
 #ifdef BOARD_RTLSDR
-#define WATERFALL_NFFT 2048  /* 125 Hz per bin at 256 kHz span */
+#define WATERFALL_NFFT 2048  /* 250 Hz per bin at 512 kHz, 125 Hz at zoom x2 */
 #else
 #define WATERFALL_NFFT (RADIO_SAMPLES * 2)
 #endif

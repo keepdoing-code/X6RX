@@ -155,8 +155,8 @@ static const char *wf_3d_label() {
 }
 
 /* The zoom/span: the knob covers both (a turn doubles or halves it), so the label shows them
- * together. The board's own span at zoom 1: 100 kHz on the X6100/X6200, 256 kHz on the SBC's
- * RTL-SDR backend (BOARD_SPAN_HZ) — the old "100.0 / zoom" read 2.56x low there (#B1) */
+ * together. The board's own span at zoom 1: 100 kHz on the X6100/X6200, 512 kHz on the SBC's
+ * RTL-SDR backend (BOARD_SPAN_HZ). */
 static const char *zoom_label() {
     int32_t z = cfg_sm.p_mode_zoom.get();
 

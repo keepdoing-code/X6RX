@@ -19,7 +19,7 @@ extern "C" {
 #endif
 
 /* The demodulator's chain, built once and fed from dsp_samples(): 512 IQ samples at
- * 100 kHz, the filter band relative to the dial, the mode and the TX state. On TX it
+ * 512 kHz, the filter band relative to the dial, the mode and the TX state. On TX it
  * takes nothing and clears what the headphones still hold. */
 void rx_demod_init(void);
 void rx_demod_feed(liquid_float_complex *iq, uint16_t n, int32_t filter_from, int32_t filter_to, int mode, bool tx);
