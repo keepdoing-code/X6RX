@@ -27,6 +27,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
+#include <math.h>
 
 #define EVBITS 64            /* the event-type bitmap of EVIOCGBIT(0, ...) covers this many types */
 
@@ -41,6 +42,11 @@ static struct {
     int     code;
 } axes[2];
 static int n_axes;
+static int mt_slot;
+static int mt_id[2] = {-1, -1};
+static int mt_x[2], mt_y[2];
+static float pinch_distance;
+extern void waterfall_touch_pinch(float distance);
 
 static int axis_read(int fd, int code, int32_t *min, int32_t *max) {
     struct input_absinfo ai;
@@ -80,6 +86,31 @@ static void touch_read(lv_indev_drv_t *drv, lv_indev_data_t *data) {
     int w = lv_disp_get_hor_res(NULL), h = lv_disp_get_ver_res(NULL);
 
     while (read(fd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) {
+        if (ev.type == EV_ABS && ev.code == ABS_MT_SLOT) {
+            mt_slot = ev.value < 2 ? ev.value : 0;
+            continue;
+        }
+        if (ev.type == EV_ABS && ev.code == ABS_MT_TRACKING_ID) {
+            mt_id[mt_slot] = ev.value;
+            continue;
+        }
+        if (ev.type == EV_ABS && ev.code == ABS_MT_POSITION_X && mt_slot < 2) {
+            mt_x[mt_slot] = ev.value;
+        }
+        if (ev.type == EV_ABS && ev.code == ABS_MT_POSITION_Y && mt_slot < 2) {
+            mt_y[mt_slot] = ev.value;
+        }
+        if (ev.type == EV_SYN && ev.code == SYN_REPORT &&
+            mt_id[0] >= 0 && mt_id[1] >= 0) {
+            float dx = (float)(mt_x[0] - mt_x[1]);
+            float dy = (float)(mt_y[0] - mt_y[1]);
+            float distance = sqrtf(dx * dx + dy * dy);
+            if (pinch_distance > 0.0f)
+                waterfall_touch_pinch(distance / pinch_distance);
+            pinch_distance = distance;
+        } else if (ev.type == EV_SYN && ev.code == SYN_REPORT) {
+            pinch_distance = 0.0f;
+        }
         if (ev.type == EV_ABS) {
             for (int i = 0; i < n_axes; i++) {
                 if (ev.code == axes[i].code) {

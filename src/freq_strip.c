@@ -50,6 +50,7 @@ int freq_strip_step_char(const char *text, int32_t step, bool *big) {
 #include "info.h"
 #include "main_call.h"
 #include "main_screen.h"
+#include "freq_entry.h"
 #include "panel.h"
 #include "params/params.h"
 #include "station.h"
@@ -72,6 +73,10 @@ static lv_obj_t *call_label;        /* the callsign, in front of the locator (ma
 static bool      wr12_shown;
 static lv_obj_t *freq_small, *other_label, *vfo_badge;   /* deck: the 10 Hz digits, the other VFO, A or B */
 static lv_obj_t *mid, *col;
+static void freq_tap_cb(lv_event_t *e) {
+    if (lv_event_get_code(e) == LV_EVENT_CLICKED)
+        dialog_construct(dialog_freq, lv_scr_act());
+}
 static bool      bc_tagged;         /* VISION: the band label is the broadcast tag */
 static lv_obj_t *lock_tag;          /* LOCK: the user's frequency lock (an app's hold shows by the app's name) */
 static bool      user_locked;
@@ -659,6 +664,8 @@ lv_obj_t *freq_strip_init(lv_obj_t *parent) {
 
     freq_label = make_label(mid, LV_ALIGN_DEFAULT, 0, theme_shape.mono ? &pixel_freq_40 : v ? &sony_60 : &sony_36,
                             theme_hex(TC_text));
+    lv_obj_add_flag(freq_label, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(freq_label, freq_tap_cb, LV_EVENT_CLICKED, NULL);
     mode_label = make_label(mid, LV_ALIGN_DEFAULT, 0, v ? &sony_36 : &sony_24, theme_hex(TC_mode_text));
     lv_obj_set_style_pad_bottom(mode_label, 3, 0);
     if (theme_shape.mode_box) {     /* in a box, as an indicator */

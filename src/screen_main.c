@@ -2513,11 +2513,24 @@ static void wf_full_toggle(bool say) {
 
 /* A touch (the PC build's mouse) held on the waterfall, where no other touch does anything. The knobs' long presses
  * go to the spectrum (spectrum_long_pressed_cb()) */
-static void wf_long_pressed_cb(lv_event_t *e) {
+static void wf_double_clicked_cb(lv_event_t *e) {
     lv_indev_t *indev = lv_indev_get_act();
+    static uint32_t last_tap;
+    static lv_point_t last_point;
+    lv_point_t point;
 
     if (indev && lv_indev_get_type(indev) == LV_INDEV_TYPE_POINTER) {
-        wf_full_toggle(false);
+        lv_indev_get_point(indev, &point);
+        uint32_t now = lv_tick_get();
+        if (now - last_tap < 350 &&
+            LV_ABS(point.x - last_point.x) < 30 &&
+            LV_ABS(point.y - last_point.y) < 30) {
+            wf_full_toggle(false);
+            last_tap = 0;
+        } else {
+            last_tap = now;
+            last_point = point;
+        }
     }
 }
 
@@ -2587,7 +2600,7 @@ static void build(void) {
     wf_y = y;
     wf_block_n = lv_obj_get_child_cnt(obj);     /* the waterfall and what lies on it: the children from here on */
     waterfall = waterfall_init(obj);
-    lv_obj_add_event_cb(waterfall, wf_long_pressed_cb, LV_EVENT_LONG_PRESSED, NULL);
+    lv_obj_add_event_cb(waterfall, wf_double_clicked_cb, LV_EVENT_CLICKED, NULL);
     waterfall_min_max_reset();
     lv_obj_set_y(waterfall, y);
     waterfall_set_height(BOARD_DISP_H - y);

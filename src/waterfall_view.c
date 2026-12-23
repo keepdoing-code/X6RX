@@ -33,6 +33,7 @@
 #include "freq_scale.h"
 #include "screen_light.h"
 #include "button_bar.h"
+extern void main_screen_set_freq(uint64_t freq);
 #include "walkie.h"
 #include "lv_drivers/display/drm.h"
 
@@ -116,6 +117,20 @@ static uint16_t         wfp_top;            /* no planes: the newest row in the 
 /* Fixed mode: RF frequency at the display centre, valid while view_fixed */
 static int32_t          view_center = 0;
 static bool             view_fixed = false;
+static lv_coord_t       drag_x;
+static bool             drag_active;
+
+void waterfall_touch_pinch(float ratio) {
+    /* A finger naturally jitters by a few percent between reports. Require a
+     * deliberate separation/contraction before changing one zoom level. */
+    if (ratio < 0.97f || ratio > 1.03f) {
+        int z = param_i_get(cfg_mode_zoom);
+        if (ratio > 1.03f) z = z < 16 ? z * 2 : 16;
+        else if (ratio < 0.97f) z = z > 1 ? z / 2 : 1;
+        if (z != param_i_get(cfg_mode_zoom))
+            param_i_set(cfg_mode_zoom, z);
+    }
+}
 
 /* Fixed mode keeps the picture still while the VFO moves across it, and the base sends only
  * the span around the VFO: the side tuned away from gets no new data (#10). What was last
@@ -141,6 +156,42 @@ static struct {
 static void refresh_waterfall(void *arg);
 static void d3_wait(void);
 static void do_scroll_timer(lv_timer_t *t);
+static uint32_t shown_span(void);
+
+static void waterfall_drag_cb(lv_event_t *e) {
+    lv_event_code_t code = lv_event_get_code(e);
+    lv_indev_t *indev = lv_indev_get_act();
+    if (!indev) return;
+    lv_point_t p;
+    lv_indev_get_point(indev, &p);
+    if (code == LV_EVENT_PRESSED) {
+        drag_x = p.x;
+        drag_active = true;
+        return;
+    }
+    if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
+        drag_active = false;
+        return;
+    }
+    if (code != LV_EVENT_PRESSING || !drag_active)
+        return;
+    lv_coord_t dx = p.x - drag_x;
+    if (!dx) return;
+    drag_x = p.x;
+    int32_t hz = (int32_t)((int64_t)dx * shown_span() / WIDTH);
+    if (!hz) hz = dx > 0 ? 1 : -1;
+
+    if (param_i_get(cfg_wf_mode)) {
+        /* Content follows the finger while the VFO stays fixed. */
+        view_center -= hz;
+        wf_center_freq = radio_center_freq - waterfall_view_shift();
+    } else {
+        int64_t f = (int64_t)cparam_i_get(cfg_fg_freq) - hz;
+        if (f >= 0)
+            main_screen_set_freq((uint64_t)f);
+    }
+    scheduler_put_coalesced(refresh_waterfall);
+}
 static void update_middle_line(void);
 static void make_objs(void);
 
@@ -2245,8 +2296,16 @@ static void make_objs(void) {
         lv_obj_align(img, LV_ALIGN_CENTER, 0, 0);
         lv_img_set_src(img, frame);
         lv_obj_add_event_cb(img, image_drawn_cb, LV_EVENT_DRAW_MAIN_END, NULL);
+        lv_obj_add_event_cb(img, waterfall_drag_cb, LV_EVENT_PRESSED, NULL);
+        lv_obj_add_event_cb(img, waterfall_drag_cb, LV_EVENT_PRESSING, NULL);
+        lv_obj_add_event_cb(img, waterfall_drag_cb, LV_EVENT_RELEASED, NULL);
+        lv_obj_add_event_cb(img, waterfall_drag_cb, LV_EVENT_PRESS_LOST, NULL);
         lv_obj_move_background(img);
     }
+    lv_obj_add_event_cb(obj, waterfall_drag_cb, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(obj, waterfall_drag_cb, LV_EVENT_PRESSING, NULL);
+    lv_obj_add_event_cb(obj, waterfall_drag_cb, LV_EVENT_RELEASED, NULL);
+    lv_obj_add_event_cb(obj, waterfall_drag_cb, LV_EVENT_PRESS_LOST, NULL);
     band_info_init(obj);
 }
 
