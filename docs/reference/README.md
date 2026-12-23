@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | RTL-SDR Blog V4 | [`rtl-sdr-blog-v4/`](rtl-sdr-blog-v4/README.md) | USB SDR-приёмник |
 | Banana Pi M2 Zero | [`banana-pi-m2-zero/`](banana-pi-m2-zero/README.md) | вычислительная плата (носитель GUI) |
+| Orange Pi Lite | [`orange-pi-lite/`](orange-pi-lite/README.md) | альтернативная вычислительная плата, Wi‑Fi |
 | TZT 5" LCD Display-B (MPI5001) | [`tzt-5inch-lcd-display-b/`](tzt-5inch-lcd-display-b/README.md) | 5" HDMI-дисплей 800×480 с тачскрином |
 | Держатель 3 × 18650 | [`18650-holder-3cell/`](18650-holder-3cell/README.md) | бокс под аккумуляторы (3S/3P) |
 | TP4056 | [`tp4056-charger/`](tp4056-charger/README.md) | заряд Li-Ion 1S (линейный) |
@@ -30,6 +31,7 @@
 | --- | --- | --- | --- |
 | RTL-SDR Blog V4 | 92 × 27 × 13,5 (со SMA+USB); 71 × 27 × 13,5 (корпус) | ~28–42 г | R828D, 0,5–1766 МГц, TCXO 1 ppm |
 | Banana Pi M2 Zero | 65 × 30 | 15 г | H3 4×Cortex-A7, 512 МБ, 40-pin GPIO |
+| Orange Pi Lite | 69 × 48 | ~60 г | H3 4×Cortex-A7, 1 ГБ, Wi‑Fi, 2 × USB |
 | TZT 5" LCD Display-B | 120,5 × 76 (стекло); ~121 × 95 (модуль) | ~259–262 г | 800×480, HDMI, ёмкостный тач |
 | Держатель 3 × 18650 | ≈ 75–77 × 59–62 × 20–22 | ≈ 20 г | 3S (11,1 В) или 3P; нужен BMS для 3S |
 | TP4056 | 26–28 × 17 × 4 | ≈ 2 г | заряд 1S, 4,2 В ±1 %, линейный (тихий) |
