@@ -424,6 +424,9 @@ var render = function() {
     card.append(head);
     if (c[4] === "preview") card.append($("<div class='prev' id='prev'>"));
     rows.forEach(function(o) {
+      if (o[0] === "zoom_step_per_mode" && !("step_per_zoom" in D)) {
+        o = [o[0], "Zoom per mode", "Each mode keeps its own waterfall zoom. The tuning step is shared.", "sw"];
+      }
       const lbl = $("<div class='dp-lbl'>").append($("<b>").text(o[1]).append(RESTARTS[o[0]] ? $("<span class='eff'>").text("Takes effect: now, the screen restarts") : ""));
       if (o[2]) lbl.append($("<span>").text(o[2]));
       card.append($("<div class='dp-row'>").attr("id", "row-" + o[0]).append(lbl, $("<div class='dp-ctl'>").append(control(o))));

@@ -4782,10 +4782,14 @@ static void make_display_page() {
     row = make_param_switch(row, "Needle lamp", cfg_sm.p_smeter_lamp);
     /* The radio's own carriers found by Birdie Cal (APP): on the waterfall, and out of the passband */
     row = make_param_choice(row, "Birdies", " Off \n Marks \n Marks + notch ", cfg_sm.p_birdie_marks);
+#ifdef BOARD_RTLSDR
+    row = make_param_switch(row, "Zoom per mode", cfg_sm.p_zoom_step_per_mode);
+#else
     /* Off: one waterfall zoom and one tuning step for every mode, a mode change keeps them */
     row = make_param_switch(row, "Zoom and step per mode", cfg_sm.p_zoom_step_per_mode);
     /* On: each zoom keeps the last step chosen at it, and a zoom change brings it back (#132) */
     row = make_param_switch(row, "Step per zoom", cfg_sm.p_step_per_zoom);
+#endif
     /* The steps FST, a keyboard's + and _ and a knob's Step go through: from, to (freq_steps.h) */
     row = make_freq_steps(row);
     /* The box at the top right: the charge and the time left or to full, the voltages, the two in turn, or

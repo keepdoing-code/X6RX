@@ -159,6 +159,14 @@ void SettingsManager::init_load(void (*on_db_error)(const char *msg)) {
 
     load_mode_all();
 
+#ifdef BOARD_RTLSDR
+    // F13: seed the shared row once from the restored VFO's step. Mode and
+    // band switches skip MODE_ALL, including while a manual edit is pending.
+    p_mode_freq_step.set_context_id(MODE_ALL);
+    if (p_mode_freq_step.load() == NOT_FOUND)
+        p_mode_freq_step.store();
+#endif
+
     // Zoom and step of every mode (the option off): bound to their own rows after the mode's are loaded, so a
     // row never written takes the current mode's values
     zoom_step_scope(true);
@@ -167,9 +175,11 @@ void SettingsManager::init_load(void (*on_db_error)(const char *msg)) {
     // changes (e.g. from cp_cur_mode.set() or a VFO switch).
     switch_mode_obs_ = Subscription(cp_cur_mode.subscribe(switch_mode_observer_cb, this));
     zoom_step_obs_   = Subscription(p_zoom_step_per_mode.subscribe(zoom_step_scope_cb, this));
+#ifndef BOARD_RTLSDR
     step_zoom_obs_[0] = Subscription(p_mode_zoom.subscribe(step_zoom_cb, this));
     step_zoom_obs_[1] = Subscription(p_mode_freq_step.subscribe(step_zoom_cb, this));
     step_zoom_obs_[2] = Subscription(p_step_per_zoom.subscribe(step_zoom_cb, this));
+#endif
 
     // Bind the computed current VFO att/pre/agc and the background VFO
     // frequency to their sources and recompute from the freshly loaded params.
@@ -243,8 +253,12 @@ void SettingsManager::on_mode_zoom_not_found() {
 }
 
 void SettingsManager::zoom_step_scope(bool at_init) {
+#ifdef BOARD_RTLSDR
+    Parameter<int32_t> *const zs[] = {&p_mode_zoom};
+#else
     Parameter<int32_t> *const zs[] = {&p_mode_zoom,    &p_mode_freq_step, &p_mode_step_z1,
                                       &p_mode_step_z2, &p_mode_step_z4,   &p_mode_step_z8};
+#endif
 
     if (p_zoom_step_per_mode.get()) {
         if (p_mode_zoom.context_id() != MODE_ALL) {
@@ -283,6 +297,10 @@ void SettingsManager::zoom_step_scope_cb(Subject * /*subj*/, void *user_data) {
 }
 
 Parameter<int32_t> *SettingsManager::step_zoom_slot(int32_t zoom) {
+#ifdef BOARD_RTLSDR
+    (void)zoom;
+    return nullptr;
+#else
     switch (zoom) {
         case 1: return &p_mode_step_z1;
         case 2: return &p_mode_step_z2;
@@ -290,6 +308,7 @@ Parameter<int32_t> *SettingsManager::step_zoom_slot(int32_t zoom) {
         case 8: return &p_mode_step_z8;
         default: return nullptr;    /* CAT and the browser can set the zooms between: no step of their own */
     }
+#endif
 }
 
 // A zoom change brings its step back, when one was chosen there. Anything else (the step chosen with FST, the
